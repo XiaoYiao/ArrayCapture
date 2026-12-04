@@ -1,0 +1,235 @@
+[
+  {
+    "profile": "1440p60",
+    "transfer": "stream",
+    "preview_matches": 1330,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 2709,
+    "received": [
+      2709,
+      2709,
+      2709
+    ],
+    "common_rows": 2709,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 3866,
+    "max_us": 4398,
+    "max_with_half_rtt_us": 6557,
+    "optical_test": false
+  },
+  {
+    "profile": "4k25",
+    "transfer": "stream",
+    "preview_matches": 963,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 878,
+    "received": [
+      878,
+      878,
+      878
+    ],
+    "common_rows": 878,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 2537,
+    "max_us": 4174,
+    "max_with_half_rtt_us": 6591,
+    "optical_test": false
+  },
+  {
+    "profile": "4k26avc",
+    "transfer": "stream",
+    "preview_matches": 593,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 576,
+    "received": [
+      576,
+      576,
+      576
+    ],
+    "common_rows": 576,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 2685,
+    "max_us": 2714,
+    "max_with_half_rtt_us": 3206,
+    "optical_test": false
+  },
+  {
+    "profile": "4k26hevc",
+    "transfer": "stream",
+    "preview_matches": 608,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 576,
+    "received": [
+      576,
+      576,
+      576
+    ],
+    "common_rows": 576,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 4376,
+    "max_us": 4425,
+    "max_with_half_rtt_us": 5095,
+    "optical_test": false
+  },
+  {
+    "profile": "RAW10",
+    "transfer": null,
+    "preview_matches": 0,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 1,
+    "received": [
+      1,
+      1,
+      1
+    ],
+    "common_rows": 1,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 2723,
+    "max_us": 2723,
+    "max_with_half_rtt_us": 3177,
+    "optical_test": false
+  },
+  {
+    "profile": "RAW10",
+    "transfer": null,
+    "preview_matches": 0,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 1,
+    "received": [
+      1,
+      1,
+      1
+    ],
+    "common_rows": 1,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 3071,
+    "max_us": 3071,
+    "max_with_half_rtt_us": 3487,
+    "optical_test": false
+  },
+  {
+    "profile": "RAW10",
+    "transfer": null,
+    "preview_matches": 0,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 1,
+    "received": [
+      1,
+      1,
+      1
+    ],
+    "common_rows": 1,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 1729,
+    "max_us": 1729,
+    "max_with_half_rtt_us": 2148,
+    "optical_test": false
+  },
+  {
+    "profile": "RAW10",
+    "transfer": null,
+    "preview_matches": 0,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 1,
+    "received": [
+      1,
+      1,
+      1
+    ],
+    "common_rows": 1,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 2704,
+    "max_us": 2704,
+    "max_with_half_rtt_us": 3089,
+    "optical_test": false
+  },
+  {
+    "profile": "RAW10",
+    "transfer": null,
+    "preview_matches": 0,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 1,
+    "received": [
+      1,
+      1,
+      1
+    ],
+    "common_rows": 1,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 2819,
+    "max_us": 2819,
+    "max_with_half_rtt_us": 3244,
+    "optical_test": false
+  },
+  {
+    "profile": "1440p60",
+    "transfer": "store",
+    "preview_matches": 231,
+    "status": "pass",
+    "manifest_ok": true,
+    "expected": 486,
+    "received": [
+      486,
+      486,
+      486
+    ],
+    "common_rows": 486,
+    "flagged_rows": 0,
+    "issues": {},
+    "limit_us": 50000,
+    "p95_us": 8303,
+    "max_us": 8303,
+    "max_with_half_rtt_us": 8751,
+    "optical_test": false
+  },
+  {
+    "profile": "1440p60",
+    "transfer": "stream",
+    "preview_matches": 1408,
+    "status": "review",
+    "manifest_ok": false,
+    "expected": 2952,
+    "received": [
+      2626,
+      2952,
+      2952
+    ],
+    "common_rows": 2626,
+    "flagged_rows": 326,
+    "issues": {
+      "missing": 326
+    },
+    "limit_us": 50000,
+    "p95_us": 9260,
+    "max_us": 9531,
+    "max_with_half_rtt_us": 11893,
+    "optical_test": false
+  }
+]
