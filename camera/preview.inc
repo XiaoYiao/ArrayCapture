@@ -21,8 +21,29 @@ static int jpeg_init(int ch){
     ot_venc_start_param start={.recv_pic_num=-1};
     CHECK(ss_mpi_venc_start_chn(ch,&start));return 0;
 }
+/* APP15 keeps legacy JPEG readers and the length-prefixed transport compatible.
+   Payload is ASCII: ACTC1 utc_us fps MOV_absolute_frame_or_minus_one holdover_ms PTS. */
+static size_t frame_tag(unsigned char *out,i64 local){
+    struct tc_entry e={local,0,-1,0};
+    for(int attempt=0;attempt<4;attempt++){
+        pthread_mutex_lock(&mu);
+        unsigned seen=tc_head;
+        for(unsigned i=0;i<64;i++)if(local>0&&tc_ring[i].local==local){e=tc_ring[i];break;}
+        pthread_mutex_unlock(&mu);
+        if(e.index>=0||!seen||attempt==3)break;
+        usleep(1000);
+    }
+    if(e.index<0){
+        struct clock_sample cs;
+        if(local>0&&!clock_now(&cs))e.utc=local+cs.offset;
+    }
+    int n=snprintf((char*)out+4,112,"ACTC1 %lld %u %lld %u %lld",e.utc,selected->fps,e.index,e.held,local);
+    if(n<1||n>=112)return 0;
+    out[0]=255;out[1]=239;out[2]=0;out[3]=n+2;
+    return n+4;
+}
 static int jpeg_send(int sock,int ch,int first){
-    unsigned char *data=NULL;size_t len=0;
+    unsigned char *data=NULL;size_t len=0;i64 local=0;
     pthread_mutex_lock(&jpeg_lock[ch]);
     ot_video_frame_info f={0};
     if(first){
@@ -30,11 +51,13 @@ static int jpeg_send(int sock,int ch,int first){
             ss_mpi_vpss_release_chn_frame(0,ch,&f);
     }
     if(ss_mpi_vpss_get_chn_frame(0,ch,&f,500))goto end;
+    local=f.video_frame.pts;
     int rc=ss_mpi_venc_send_frame(ch,&f,200);
     ss_mpi_vpss_release_chn_frame(0,ch,&f);
     if(rc)goto end;
     ot_venc_pack pk[MAXPACK]={0};ot_venc_stream s={.pack=pk,.pack_cnt=MAXPACK};
     if(ss_mpi_venc_get_stream(ch,&s,800))goto end;
+    if(!s.pack_cnt||pk[0].pts!=(td_u64)local)goto release;
     for(unsigned k=0;k<s.pack_cnt;k++){
         if(!pk[k].addr||pk[k].offset>pk[k].len)goto release;
         len+=pk[k].len-pk[k].offset;
@@ -53,8 +76,11 @@ release:
 end:
     pthread_mutex_unlock(&jpeg_lock[ch]);
     if(!data)return -1;
-    uint32_t n=htonl((uint32_t)len);
-    int result=tx(sock,&n,4)||tx(sock,data,len);
+    unsigned char header[118]={255,216};
+    size_t tag=frame_tag(header+2,local);
+    if(len<2||data[0]!=255||data[1]!=216||len+tag>(ch?2097152u:12582912u)){free(data);return -1;}
+    uint32_t n=htonl((uint32_t)(len+tag));
+    int result=tx(sock,&n,4)||tx(sock,header,2+tag)||tx(sock,data+2,len-2);
     free(data);return result;
 }
 static int listener=-1,first_fd=-1;
@@ -135,16 +161,16 @@ static int native_session(void){
     if(init_ae()||jpeg_init(1)||(idle_view&&jpeg_init(0)))return -1;
     last_view=seconds_now();
     pthread_t server,clock;
-    if(pthread_create(&server,NULL,serve_local,NULL))return -1;
+    if(pthread_create(&clock,NULL,clock_worker,NULL))return -1;
+    if(pthread_create(&server,NULL,serve_local,NULL)){quit=1;pthread_join(clock,NULL);return -1;}
     int rc=0;
     if(idle_view){
         while(!quit&&!blocked()&&seconds_now()-last_view<4)usleep(50000);
-    }else if(pthread_create(&clock,NULL,clock_worker,NULL))rc=-1;
-    else{
+    }else{
         rc=record(link_fd,shot_kind,bitrate);
-        quit=1;pthread_join(clock,NULL);cleanup();
+        cleanup();
     }
-    quit=1;pthread_join(server,NULL);
+    quit=1;pthread_join(clock,NULL);pthread_join(server,NULL);
     for(int n=0;n<150&&atomic_load(&clients);n++)usleep(20000);
     if(atomic_load(&clients))_exit(1);
     for(int ch=idle_view?0:1;ch<=1;ch++){

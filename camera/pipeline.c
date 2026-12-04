@@ -9,6 +9,8 @@ static const struct mode modes[]={
  {"4k20",3840,2160,20,3150,2250},
  {"1440p60",2560,1440,60,2058,1476},
  {"1080p60",1920,1080,60,2076,1138},
+ {"4k26avc",3840,2160,26,2352,2318},
+ {"4k26hevc",3840,2160,26,2352,2318},
  {"4k25",3840,2160,25,2520,2250}
 };
 const struct mode *selected;
@@ -60,7 +62,7 @@ int main(int argc,char **argv){
  sample_comm_vpss_get_default_grp_attr(&grp);grp.max_width=w;grp.max_height=h;
  sample_comm_vpss_get_default_chn_attr(&ch.chn_attr[0]);ch.chn_array_size=OT_VPSS_MAX_PHYS_CHN_NUM;
  ch.chn_enable[0]=TD_TRUE;ch.chn_attr[0].width=w;ch.chn_attr[0].height=h;
- ch.chn_attr[0].depth=7;ch.chn_attr[0].compress_mode=selected->fps==60?OT_COMPRESS_MODE_SEG_COMPACT:OT_COMPRESS_MODE_NONE;
+ ch.chn_attr[0].depth=7;ch.chn_attr[0].compress_mode=(selected->fps==60||selected->fps==26)?OT_COMPRESS_MODE_SEG_COMPACT:OT_COMPRESS_MODE_NONE;
 #ifdef AGENT
  extern int idle_view;
  if(idle_view)ch.chn_attr[0].depth=1;
@@ -73,7 +75,7 @@ int main(int argc,char **argv){
 #endif
  printf("Starting %s %ux%u @ %u\n",selected->id,w,h,selected->fps);
  TRY(sample_comm_sys_init_with_vb_supplement(&vb,0));sys=1;
- TRY(sample_comm_vi_set_vi_vpss_mode(selected->fps==60?OT_VI_OFFLINE_VPSS_ONLINE:OT_VI_OFFLINE_VPSS_OFFLINE,OT_VI_AIISP_MODE_DEFAULT));
+ TRY(sample_comm_vi_set_vi_vpss_mode((selected->fps==60||selected->fps==26)?OT_VI_OFFLINE_VPSS_ONLINE:OT_VI_OFFLINE_VPSS_OFFLINE,OT_VI_AIISP_MODE_DEFAULT));
  TRY(sample_comm_vi_start_vi(&cfg));vi=1;
  TRY(sample_common_vpss_start(0,&grp,&ch));vp=1;
  TRY(sample_comm_vi_bind_vpss(0,0,0,0));bound=1;

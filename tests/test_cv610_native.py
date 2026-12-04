@@ -107,3 +107,75 @@ def test_ddr_holdover_and_peak(tmp_path):
         )
         assert "clock_holdover" in (tmp_path / "alignment.csv").read_text()
         peer.close()
+
+
+@pytest.mark.parametrize(
+    "gpu_result,expected",
+    [("ok", "NVDEC"), ("error", "CPU"), ("short", "CPU"), ("missing_end", "CPU")],
+)
+def test_video_verifier_prefers_gpu_but_checks_count_and_completion(
+    monkeypatch, tmp_path, gpu_result, expected
+):
+    from backend.actioncam.cv610 import capture
+
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        gpu = "-hwaccel" in args
+        if not gpu:
+            assert args[args.index("-threads") + 1] == "4"
+        result = gpu_result if gpu else "ok"
+        progress = (
+            b"frame=15\nprogress=continue\nframe="
+            + (b"19" if result == "short" else b"20")
+            + b"\n"
+        )
+        if result != "missing_end":
+            progress += b"progress=end\n"
+        return SimpleNamespace(
+            returncode=int(result == "error"), stderr=b"", stdout=progress
+        )
+
+    monkeypatch.setattr(capture, "tool", lambda name: name)
+    monkeypatch.setattr(capture.subprocess, "run", run)
+    assert capture.verify_video(tmp_path / "capture.mov", 20) == expected
+    assert "cuda" in calls[0] and len(calls) == (1 if expected == "NVDEC" else 2)
+
+
+def test_video_verifier_rejects_errors_on_both_decoders(monkeypatch, tmp_path):
+    from backend.actioncam.cv610 import capture
+
+    monkeypatch.setattr(capture, "tool", lambda name: name)
+    monkeypatch.setattr(
+        capture.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0, stderr=b"damaged frame", stdout=b"frame=20\nprogress=end\n"
+        ),
+    )
+    with pytest.raises(ValueError, match="damaged frame"):
+        capture.verify_video(tmp_path / "capture.mov", 20)
+
+
+def test_group_mismatch_keeps_received_camera_for_review(monkeypatch, tmp_path):
+    from backend.actioncam.cv610 import capture
+
+    meta = dict(
+        end_us=100000,
+        mode="V",
+        cameras=["cam_a"],
+        counts={"cam_a": 2},
+        files={},
+        errors={},
+    )
+    monkeypatch.setattr(
+        capture, "audit", lambda *_: dict(invalid_timeline=["cam_a"], flagged_rows=1)
+    )
+
+    def recover(folder, m, cam):
+        m["files"][cam] = {"partial": True}
+
+    monkeypatch.setattr(capture, "recover_prefix", recover)
+    capture.finalize(tmp_path, meta, False)
+    assert meta["state"] == "review" and meta["files"]["cam_a"]["partial"]

@@ -84,6 +84,8 @@ def utc(us):
 PROFILES = {
     "4k20": (3840, 2160, 20),
     "4k25": (3840, 2160, 25),
+    "4k26avc": (3840, 2160, 26),
+    "4k26hevc": (3840, 2160, 26),
     "1440p60": (2560, 1440, 60),
     "1080p60": (1920, 1080, 60),
 }
@@ -484,6 +486,70 @@ def audit(folder, meta):
     )
 
 
+# Serialize exceptional full decodes. Normal remuxing stays stream-copy only.
+_decode_slot = threading.Lock()
+
+
+def verify_video(path, expected):
+    """Prefer NVDEC with GPU-resident frames. Require successful full decode and exact count."""
+    with _decode_slot:
+        for name, opts in (
+            ("NVDEC", ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]),
+            ("CPU", ["-threads", "4"]),
+        ):
+            try:
+                args = [
+                    tool("ffmpeg"),
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-nostats",
+                    "-progress",
+                    "pipe:1",
+                    "-filter_threads",
+                    "1",
+                    *opts,
+                    "-err_detect",
+                    "explode",
+                    "-i",
+                    str(path),
+                    "-map",
+                    "0:v:0",
+                    "-fps_mode",
+                    "passthrough",
+                    "-f",
+                    "null",
+                    "-",
+                ]
+                result = subprocess.run(
+                    args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
+                )
+                check(
+                    result.returncode == 0 and not result.stderr.strip(),
+                    result.stderr.decode("utf8", "replace")[-700:] or "解码失败",
+                )
+                stats = dict(
+                    line.split("=", 1)
+                    for line in result.stdout.decode("ascii", "replace").splitlines()
+                    if "=" in line
+                )
+                check(
+                    stats.get("progress") == "end"
+                    and int(stats.get("frame", "-1")) == expected,
+                    "解码帧数不符",
+                )
+                return name
+            except (ValueError, OSError):
+                if name == "CPU":
+                    raise
+    raise ValueError("未完成视频校验")
+
+
 def recover_prefix(folder, meta, cam):
     """Only remux a complete, contiguous prefix backed by the original timing log."""
     codec = meta.get("codec", "hevc")
@@ -508,25 +574,12 @@ def recover_prefix(folder, meta, cam):
             n += 1
     check(n and end == src.stat().st_size, "没有与时间索引一致的片段")
     data = package(folder, cam, "V", meta["start_us"], n, meta["profile"], codec)
-    run(
-        [
-            tool("ffmpeg"),
-            "-v",
-            "error",
-            "-xerror",
-            "-i",
-            str(folder / data["path"]),
-            "-map",
-            "0:v:0",
-            "-f",
-            "null",
-            "-",
-        ]
-    )
+    data["verified_decoder"] = verify_video(folder / data["path"], n)
     data.update(partial=True, recovered_frames=n)
     meta["files"][cam] = data
     meta["counts"][cam] = n
-    meta["errors"][cam] += f"。已恢复开头 {n} 帧，请核对片段"
+    reason = meta["errors"].get(cam, "本机时间轴与整组计划不符").rstrip("。")
+    meta["errors"][cam] = f"{reason}。已恢复连续的 {n} 帧，请核对片段"
 
 
 def finalize(folder, meta, keep_raw=False):
@@ -541,15 +594,17 @@ def finalize(folder, meta, keep_raw=False):
 
         def work(c):
             if c in stats["invalid_timeline"] or c in meta["errors"]:
-                if (
-                    meta["mode"] == "V"
-                    and c in meta["errors"]
-                    and c not in meta["counts"]
-                ):
+                # A group length mismatch can flag a fully received camera too.
+                # Preserve each independently verified continuous track for review.
+                if meta["mode"] == "V":
                     try:
                         recover_prefix(folder, meta, c)
                     except Exception as exc:
-                        meta["errors"][c] += "。片段未封装 · " + str(exc)
+                        meta["errors"][c] = (
+                            meta["errors"].get(c, "时间轴异常")
+                            + "。片段校验失败 · "
+                            + str(exc)
+                        )
                 return
             try:
                 meta["files"][c] = package(
@@ -959,7 +1014,10 @@ class Master:
                 "所选机位未全部支持此录像模式",
             )
             codecs = {
-                "h264" if profile == "1440p60" and self.waiting[c].avc1440 else "hevc"
+                "h264"
+                if profile == "4k26avc"
+                or (profile == "1440p60" and self.waiting[c].avc1440)
+                else "hevc"
                 for c in cams
             }
             check(len(codecs) == 1, "所选相机的编码版本不一致")

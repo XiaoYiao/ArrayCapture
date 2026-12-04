@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize, ScanLine, Grid3X3 } from "lucide-react";
 import "./cv610-monitor.css";
+import { previewTimecode } from "./previewTimecode";
 
 type Props = {
   stream: boolean;
@@ -75,6 +76,9 @@ function Tile({
   const [info, setInfo] = useState("正在连接"),
     [bad, setBad] = useState(false),
     [score, setScore] = useState(0);
+  const [code, setCode] = useState<ReturnType<typeof previewTimecode> | null>(
+    null,
+  );
   const full = large && opts.full && !active;
   const draw = useRef(() => {});
   draw.current = () => {
@@ -168,7 +172,12 @@ function Tile({
     };
     document.addEventListener("visibilitychange", visibility);
     const display = async (blob: Blob, key: string) => {
-      const im = await createImageBitmap(blob);
+      const [im, tag] = await Promise.all([
+        createImageBitmap(blob),
+        blob.slice(0, 118).arrayBuffer(),
+      ]);
+      const frame = previewTimecode(new Uint8Array(tag));
+      key = frame.key || key;
       if (ended || document.hidden) {
         im.close();
         return;
@@ -186,6 +195,7 @@ function Tile({
       image.current?.close();
       image.current = im;
       draw.current();
+      setCode(frame);
       setBad(stale);
       setInfo(
         (stale ? "画面未更新" : fps ? fps.toFixed(1) + " fps" : "已收到画面") +
@@ -262,6 +272,7 @@ function Tile({
       }
       if (!ended) timer = window.setTimeout(next, delay);
     };
+    setCode(null);
     setInfo("正在等待新帧");
     setBad(true);
     next();
@@ -294,44 +305,56 @@ function Tile({
         <strong>{name}</strong>
         <span aria-live="off">{info}</span>
       </div>
-      <canvas
-        ref={canvas}
-        aria-label={name + " 实时画面"}
-        onClick={() => {
-          if (!large) open();
-        }}
-        onPointerDown={(e) => {
-          if (!large) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { ...point(e), origin: { ...center.current } };
-        }}
-        onPointerMove={(e) => {
-          const a = drag.current;
-          if (!a || !large || !opts.zoom) return;
-          const b = point(e),
-            t = transform.current;
-          center.current = {
-            x: clamp(a.origin.x - (b.x - a.x) / t.w),
-            y: clamp(a.origin.y - (b.y - a.y) / t.h),
-          };
-          draw.current();
-        }}
-        onPointerCancel={() => (drag.current = null)}
-        onPointerUp={(e) => {
-          const a = drag.current;
-          if (!a || !large) return;
-          drag.current = null;
-          const b = point(e),
-            t = transform.current;
-          if (Math.hypot(b.x - a.x, b.y - a.y) < 8 || !opts.zoom) {
+      <div className="cv-monitor-picture">
+        <canvas
+          ref={canvas}
+          aria-label={name + " 实时画面"}
+          onClick={() => {
+            if (!large) open();
+          }}
+          onPointerDown={(e) => {
+            if (!large) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = { ...point(e), origin: { ...center.current } };
+          }}
+          onPointerMove={(e) => {
+            const a = drag.current;
+            if (!a || !large || !opts.zoom) return;
+            const b = point(e),
+              t = transform.current;
             center.current = {
-              x: clamp((b.x - t.x) / t.w),
-              y: clamp((b.y - t.y) / t.h),
+              x: clamp(a.origin.x - (b.x - a.x) / t.w),
+              y: clamp(a.origin.y - (b.y - a.y) / t.h),
             };
             draw.current();
-          }
-        }}
-      />
+          }}
+          onPointerCancel={() => (drag.current = null)}
+          onPointerUp={(e) => {
+            const a = drag.current;
+            if (!a || !large) return;
+            drag.current = null;
+            const b = point(e),
+              t = transform.current;
+            if (Math.hypot(b.x - a.x, b.y - a.y) < 8 || !opts.zoom) {
+              center.current = {
+                x: clamp((b.x - t.x) / t.w),
+                y: clamp((b.y - t.y) / t.h),
+              };
+              draw.current();
+            }
+          }}
+        />
+        <span
+          className={"cv-frame-tc" + (bad || code?.warn ? " warn" : "")}
+          title={bad ? info : code?.detail}
+          aria-live="off"
+        >
+          {bad ? "时间码暂停" : code?.label || "等待时间码"}
+        </span>
+      </div>
+      {large && !bad && code?.key && (
+        <div className="cv-tc-detail">{code.detail}</div>
+      )}
       {large ? (
         <div className="cv-monitor-line">
           <span>

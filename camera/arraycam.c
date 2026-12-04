@@ -123,7 +123,7 @@ static int prepare(int photo,unsigned rate){
         return 0;
     }
     ot_venc_chn_attr a={0};
-    int avc=selected->w==2560;
+    int avc=selected->w==2560||!strcmp(selected->id,"4k26avc");
     a.venc_attr.type=photo?OT_PT_JPEG:avc?OT_PT_H264:OT_PT_H265;
     if(avc)a.venc_attr.profile=2;
     a.venc_attr.max_pic_width=a.venc_attr.pic_width=selected->w;
@@ -254,6 +254,17 @@ static int raw_still(int fd,const ot_video_frame *f,i64 stamp,i64 rtt){
 static int release_input(int photo,ot_video_frame_info *f){
     return photo==3?ss_mpi_vi_release_pipe_frame(0,f):ss_mpi_vpss_release_chn_frame(GROUP,TAP,f);
 }
+/* Match a reduced preview frame to its submitted recording frame by sensor PTS.
+   Keep the MOV frame grid separate from the measured UTC capture timestamp. */
+struct tc_entry { i64 local,utc,index; unsigned held; };
+static struct tc_entry tc_ring[64];
+static unsigned tc_head;
+static void remember_tc(i64 local,i64 stamp,i64 start,unsigned seq,unsigned held){
+    i64 index=(start*selected->fps+500000)/1000000+seq;
+    pthread_mutex_lock(&mu);
+    tc_ring[tc_head++%64]=(struct tc_entry){local,stamp,index,held};
+    pthread_mutex_unlock(&mu);
+}
 static int acquire(int fd,int photo){
     unsigned tripped=0;
     char buf[160];struct clock_sample cs,last_sync={0};
@@ -310,6 +321,7 @@ static int acquire(int fd,int photo){
         if(!use)continue;
         if(photo>=2){seq=1;break;}
         if(photo?output(fd,local,stamp,cs.rtt,seq,photo,0):submit(local,stamp,cs.rtt,seq,held_ms))return -1;
+        if(!photo)remember_tc(local,stamp,start,seq,held_ms);
         seq++;
         if(photo)break;
     }

@@ -156,3 +156,44 @@
   display: block;
   line-height: 1.6;
 }
+
+.cv-monitor-picture {
+  position: relative;
+}
+.cv-frame-tc {
+  position: absolute;
+  left: 9px;
+  bottom: 9px;
+  max-width: calc(100% - 18px);
+  background: rgba(7, 15, 12, 0.83);
+  color: #e2ffc8;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font:
+    600 12px/1.35 Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition:
+    color 0.18s ease,
+    background 0.18s ease;
+  animation: monitor-in 0.2s ease-out;
+}
+.cv-monitor-tile.large .cv-frame-tc {
+  font-size: clamp(12px, 1.3vw, 18px);
+}
+.cv-frame-tc.warn {
+  color: #ffd08c;
+}
+.cv-tc-detail {
+  padding: 6px;
+  color: #bdd2c7;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-frame-tc {
+    animation: none;
+    transition: none;
+  }
+}

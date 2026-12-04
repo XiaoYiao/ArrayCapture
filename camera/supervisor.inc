@@ -54,7 +54,7 @@ static void maintain(void){
 }
 static int serve(int fd,const char *id){
     char buf[180],mode,profile[24];unsigned rate;
-    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 DDR7 STORE7 MAX80 4k20 4k25 1440p60 1080p60\n",id);
+    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 DDR7 STORE7 MAX80 TC8 4k26avc 4k26hevc 4k20 4k25 1440p60 1080p60\n",id);
     if(tx(fd,buf,strlen(buf)))return -1;
     unsigned resume=0;
     while(!quit){
@@ -79,7 +79,7 @@ static int serve(int fd,const char *id){
     if(quit)return -1;
     if(sscanf(buf,"ARM %c %u %23s",&mode,&rate,profile)!=3||
        (mode!='P'&&mode!='V'&&mode!='L'&&mode!='R')||rate<4000||rate>80000)return -1;
-    if(strcmp(profile,"4k20")&&strcmp(profile,"4k25")&&(mode!='V'||(strcmp(profile,"1440p60")&&strcmp(profile,"1080p60"))))return -1;
+    if(strcmp(profile,"4k20")&&strcmp(profile,"4k25")&&(mode!='V'||(strcmp(profile,"1440p60")&&strcmp(profile,"1080p60")&&strcmp(profile,"4k26avc")&&strcmp(profile,"4k26hevc"))))return -1;
     if(!permitted())return -1;
     stop_view();
     if(!permitted())return -1;

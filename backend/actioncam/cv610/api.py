@@ -37,7 +37,9 @@ class Settings(BaseModel):
     project: str
     port: int = Field(default=9860, ge=1024, le=65535)
     upload_port: int = Field(default=9761, ge=1024, le=65535)
-    profile: Literal["4k20", "4k25", "1440p60", "1080p60"] = "4k20"
+    profile: Literal["4k20", "4k25", "4k26avc", "4k26hevc", "1440p60", "1080p60"] = (
+        "4k20"
+    )
     rate: int = Field(default=40, ge=4, le=80)
     beacon: bool = True
     transfer: Literal["stream", "store"] = "stream"

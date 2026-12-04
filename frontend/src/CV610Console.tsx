@@ -24,6 +24,8 @@ const formats = {
   "1080p60": "1920 × 1080 · 60 fps",
   "4k25": "3840 × 2160 · 25 fps",
   "4k20": "3840 × 2160 · 20 fps",
+  "4k26avc": "4K · 26 fps · H.264 试验",
+  "4k26hevc": "4K · 26 fps · H.265 试验",
 };
 type Profile = keyof typeof formats;
 type Settings = {
@@ -1176,12 +1178,22 @@ export default function CV610Console() {
                               </button>
                             ))}
                           </div>
+                          {cfg.profile.startsWith("4k26") && (
+                            <p className="ae-warn">
+                              试验档仅供支持的机位短拍。26 fps
+                              时间码需确认后期软件兼容性，长录或混合机位请用
+                              4K25。
+                            </p>
+                          )}
                           <p>
                             {cfg.profile.endsWith("60")
                               ? "中心裁切 · 请在预备后核对构图"
                               : "全幅"}{" "}
                             · 相机硬编{" "}
-                            {cfg.profile === "1440p60" ? "H.264" : "H.265"}
+                            {cfg.profile === "1440p60" ||
+                            cfg.profile === "4k26avc"
+                              ? "H.264"
+                              : "H.265"}
                           </p>
                           <div className="cv-bar">
                             <label>
