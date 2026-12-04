@@ -1,0 +1,175 @@
+.pro {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.pro .panel,
+.pro-sync {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 26px);
+  overflow-wrap: anywhere;
+}
+.pro-tabs,
+.pro-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.pro-stats {
+  margin: 12px 0 18px;
+  font-size: 12px;
+  color: #b6c7c0;
+}
+.pro-stats strong {
+  display: block;
+  font: 600 18px/1.55 system-ui;
+  color: #d5f0be;
+  font-variant-numeric: tabular-nums;
+}
+.pro-pane {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(5px);
+  visibility: hidden;
+  margin-bottom: -14px;
+  transition:
+    grid-template-rows 0.27s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s,
+    transform 0.25s,
+    visibility 0.27s,
+    margin 0.27s;
+}
+.pro-pane.shown {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  margin: 0;
+}
+.pro-pane > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.pro h3 {
+  font-size: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+  margin-top: 26px;
+}
+.pro p,
+.pro small,
+.pro-sync small {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #b9c9c1;
+}
+.pro-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+.pro label {
+  font-size: 13px;
+}
+.pro input:not([type="checkbox"]),
+.pro select,
+.cv-shell .pro-select {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 10px;
+  border-radius: 9px;
+  color: #edf5ef;
+  background: #11211d;
+  border: 1px solid #40544c;
+  box-sizing: border-box;
+  margin-top: 5px;
+  color-scheme: dark;
+}
+.pro .cv-bar > input,
+.pro .cv-bar > select {
+  max-width: 220px;
+}
+.pro-list {
+  max-height: 260px;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+}
+.pro-list label,
+.pro-device,
+.pro-status {
+  padding: 10px;
+  background: #192a24;
+  border-radius: 10px;
+  margin: 5px 0;
+}
+.pro a {
+  color: #c5e8ab;
+  text-decoration: underline;
+}
+.pro-status,
+.pro-sync {
+  animation: cv-enter 0.25s ease-out;
+}
+.pro-device strong,
+.pro-sync.attention strong {
+  color: #ffbf7c;
+}
+.pro .btn {
+  transition:
+    background 0.18s,
+    color 0.18s,
+    transform 0.16s;
+}
+.pro .btn:active {
+  transform: scale(0.97);
+}
+.pro input[type="checkbox"] {
+  margin-right: 8px;
+}
+.cv-shell .pro-select {
+  width: auto;
+  display: inline-block;
+}
+.pro .cv-bar {
+  overflow-wrap: anywhere;
+}
+.pro-sync {
+  margin-bottom: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pro *,
+  .pro-sync {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+}
+@media (max-width: 900px) {
+  .production.cv-shell aside nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 500px) {
+  .production.cv-shell aside nav button svg {
+    display: none;
+  }
+}
+
+.production.cv-shell .pro .pro-fields label,
+.production.cv-shell .pro .cv-bar > label {
+  display: block;
+  min-width: 0;
+  line-height: 1.6;
+}
+.production.cv-shell .pro .panel p {
+  max-width: 82ch;
+  width: auto;
+}
+.pro .pro-fields input {
+  box-sizing: border-box;
+}

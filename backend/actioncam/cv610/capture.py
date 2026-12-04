@@ -1,5 +1,7 @@
 """PC master clock, array coordinator and loss-detecting recorder. Python 3.9+."""
 
+from . import storage
+
 import csv
 import datetime as dt
 import hashlib
@@ -76,7 +78,7 @@ def digest(path):
 def utc(us):
     sec, sub = divmod(us, 1000000)
     return (
-        dt.datetime.fromtimestamp(sec, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        dt.datetime.fromtimestamp(sec, dt.UTC).strftime("%Y-%m-%dT%H:%M:%S")
         + f".{sub:06d}Z"
     )
 
@@ -171,8 +173,7 @@ def tool(name):
 def run(args):
     p = subprocess.run(
         args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if p.returncode:
@@ -470,20 +471,20 @@ def audit(folder, meta):
             )
     if n != expected:
         invalid.update(cams)
-    return dict(
-        holdover_frames=held,
-        max_holdover_ms=oldest,
-        expected_frames=expected,
-        rows=n,
-        flagged_rows=bad + max(0, expected - n),
-        max_pts_spread_us=worst,
-        first_pts_after_request_us=[min(first_delays), max(first_delays)]
+    return {
+        "holdover_frames": held,
+        "max_holdover_ms": oldest,
+        "expected_frames": expected,
+        "rows": n,
+        "flagged_rows": bad + max(0, expected - n),
+        "max_pts_spread_us": worst,
+        "first_pts_after_request_us": [min(first_delays), max(first_delays)]
         if first_delays
         else None,
-        max_with_half_rtt_us=bound,
-        invalid_timeline=sorted(invalid),
-        optically_verified=False,
-    )
+        "max_with_half_rtt_us": bound,
+        "invalid_timeline": sorted(invalid),
+        "optically_verified": False,
+    }
 
 
 # Serialize exceptional full decodes. Normal remuxing stays stream-copy only.
@@ -524,8 +525,7 @@ def verify_video(path, expected):
                 ]
                 result = subprocess.run(
                     args,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    capture_output=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
                     | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
                 )
@@ -649,6 +649,10 @@ class Peer:
         self.s.settimeout(15)
         hello = self.line("HELLO")
         self.id = cid(hello[0])
+        self.pro = "PRO9" in hello[1:]
+        self.rejoin = "LINK9" in hello[1:]
+        self.join_token = hello[2] if len(hello) == 3 and hello[1] == "JOIN9" else None
+        self.link = None
         self.yuv = "YUV420" in hello[1:]
         self.modern = "AC3" in hello[1:]
         self.thermal = "THERM1" in hello[1:]
@@ -677,6 +681,8 @@ class Peer:
         return a[1:] if tag else a
 
     def close(self):
+        if self.link:
+            self.link.close()
         try:
             self.s.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -708,7 +714,14 @@ class Peer:
         with (
             src.open("xb") as f,
             (folder / "timing" / (self.id + ".csv")).open("x", newline="") as log,
+            storage.Writer(
+                f,
+                log,
+                csv.writer(log),
+                storage.budget(len(meta.get("cameras", []))) if mode == "V" else 0,
+            ) as writer,
         ):
+            self.writer = writer
             w = csv.writer(log)
             w.writerow(
                 [
@@ -738,13 +751,13 @@ class Peer:
                 if mode == "R" and n == 0 and a[0] == "RAWMETA":
                     check(len(a) == 16, "RAW 元数据异常")
                     us, iso, r, g, b, light, *matrix = map(int, a[1:])
-                    raw_meta = dict(
-                        exposure_us=us,
-                        iso=iso,
-                        wb=[r, g, b],
-                        illuminant=light,
-                        matrix=matrix,
-                    )
+                    raw_meta = {
+                        "exposure_us": us,
+                        "iso": iso,
+                        "wb": [r, g, b],
+                        "illuminant": light,
+                        "matrix": matrix,
+                    }
                     a = self.line()
                 if buffered and a[0] == "ERROR" and len(a) == 3:
                     meta["buffer_peak_bytes"][self.id] = int(a[2])
@@ -815,14 +828,14 @@ class Peer:
                     )
                     save_json(
                         src.with_suffix(".json"),
-                        dict(
-                            format=a[6],
-                            matrix=a[7],
-                            width=3840,
-                            height=2160,
-                            stride=3840,
-                            bit_depth=8,
-                        ),
+                        {
+                            "format": a[6],
+                            "matrix": a[7],
+                            "width": 3840,
+                            "height": 2160,
+                            "stride": 3840,
+                            "bit_depth": 8,
+                        },
                     )
                 b = self.f.read(size)
                 check(len(b) == size, "帧未传完")
@@ -831,28 +844,27 @@ class Peer:
                         b.startswith(b"\xff\xd8") and b.endswith(b"\xff\xd9"),
                         "JPEG 不完整",
                     )
-                w.writerow(
+                writer.put(
+                    b,
                     [
                         n,
                         pts,
                         t,
                         rtt,
                         tc(start + frame_us(n, meta["fps"]), meta["fps"]),
-                        f.tell(),
+                        0,
                         size,
                         age,
-                    ]
+                    ],
                 )
-                f.write(b)
+                self.latest = (n, t, rtt, age, pts)
+                if not hasattr(self, "recent"):
+                    self.recent = {}
+                self.recent[n] = (t, rtt, age, pts)
+                if n >= 256:
+                    self.recent.pop(n - 256, None)
                 n += 1
                 last = pts
-                if n % 20 == 0:
-                    f.flush()
-                    log.flush()
-            f.flush()
-            log.flush()
-            os.fsync(f.fileno())
-            os.fsync(log.fileno())
         return n
 
 
@@ -888,6 +900,15 @@ class Master:
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 p = Peer(s, addr)
                 with self.lock:
+                    if p.join_token:
+                        active = self.active.get(p.id)
+                        if (
+                            not active
+                            or not active.link
+                            or not active.link.join(p, p.join_token)
+                        ):
+                            p.close()
+                        return
                     if self.closed or p.id in self.waiting or p.id in self.active:
                         p.close()
                     else:
@@ -959,6 +980,8 @@ class Master:
         keep_raw=False,
         profile="4k20",
         transfer="stream",
+        burst=None,
+        gop=1,
     ):
         project = component(project)
         cams = sorted(cid(c) for c in cameras)
@@ -1027,43 +1050,60 @@ class Master:
             self.error = ""
             self.root = root / project
             self.keep_raw = keep_raw
-            self.meta = dict(
-                project=project,
-                mode=mode,
-                cameras=cams,
-                addresses={c: p.addr for c, p in self.active.items()},
-                clock="PC UTC anchored to monotonic",
-                profile=profile,
-                codec=codecs.pop() if mode == "V" else None,
-                fps=fps,
-                width=width,
-                height=height,
-                center_crop=profile in ("1440p60", "1080p60"),
-                kbps=rate if mode == "V" else None,
-                transfer=transfer if mode == "V" else None,
-                buffer_bytes={},
-                buffer_peak_bytes={},
-                photo_source={
+            self.meta = {
+                "project": project,
+                "mode": mode,
+                "cameras": cams,
+                "addresses": {c: p.addr for c, p in self.active.items()},
+                "clock": "PC UTC anchored to monotonic",
+                "profile": profile,
+                "codec": codecs.pop() if mode == "V" else None,
+                "fps": fps,
+                "width": width,
+                "height": height,
+                "center_crop": profile in ("1440p60", "1080p60"),
+                "kbps": rate if mode == "V" else None,
+                "transfer": transfer if mode == "V" else None,
+                "buffer_bytes": {},
+                "buffer_peak_bytes": {},
+                "photo_source": {
                     "R": "vi_sensor_bayer10",
                     "P": "isp_full_resolution_single_jpeg",
                     "L": "isp_full_resolution_yuv",
                 }.get(mode),
-                jpeg_quality=97 if mode == "P" else None,
-                phase_beacon_requested=self.beacon and not modern,
-                errors={},
-                files={},
-                counts={},
-                end_us=None,
-            )
+                "jpeg_quality": 97 if mode == "P" else None,
+                "phase_beacon_requested": self.beacon and not modern,
+                "errors": {},
+                "files": {},
+                "counts": {},
+                "end_us": None,
+            }
             peers = list(self.active.values())
         try:
+            from .rejoin import Link
+
+            if burst:
+                check(mode == "R" and all(p.pro for p in peers), "连拍需要 0.9")
+            if mode == "V":
+                check(
+                    gop in (1, 2, 3, 4) and (gop == 1 or all(p.pro for p in peers)),
+                    "关键帧间隔不支持",
+                )
+                self.meta["gop_seconds"] = gop
             for p in peers:
+                if mode == "V" and p.rejoin:
+                    p.link = Link(p)
                 p.send(
                     f"ARM {mode} {rate}"
                     + (f" {profile}" if p.modern else "")
                     + (" DDR7" if mode == "V" and p.ddr else "")
                     + (" STORE7" if mode == "V" and transfer == "store" else "")
+                    + (f" BURST {burst[0]} {burst[1]}" if burst else "")
+                    + (f" GOP {gop}" if mode == "V" and p.pro else "")
+                    + (f" LINK9 {p.link.token}" if p.link else "")
                 )
+                if p.link:
+                    p.link.start()
             with ThreadPoolExecutor(max_workers=len(peers)) as pool:
                 answers = list(pool.map(lambda p: p.line("READY"), peers))
                 for p, a in zip(peers, answers):
@@ -1121,6 +1161,7 @@ class Master:
             self.phase = "shooting" if m["mode"] != "V" else "recording"
             peers = list(self.active.values())
             for p in peers:
+                p.writer = None
                 try:
                     p.send("GO " + str(m["start_us"]))
                 except OSError as e:
@@ -1135,7 +1176,27 @@ class Master:
             threading.Thread(
                 target=self.finish, args=(folder, m, peers), daemon=True
             ).start()
+            if m["mode"] == "V":
+                threading.Thread(
+                    target=storage.guard, args=(self, folder, m, peers), daemon=True
+                ).start()
             return folder
+
+    def monitor_stream(self, peer, queued):
+        # Keep room for the next diagnostic sample and the common STOP command.
+        with self.lock:
+            if (
+                self.phase != "recording"
+                or self.active.get(peer.id) is not peer
+                or self.meta.get("transfer") != "stream"
+                or not peer.capacity
+            ):
+                return
+            peer.used = max(0, queued)
+            if peer.used * 100 >= peer.capacity * 70:
+                self.meta["stream_stop"] = peer.id
+                self.error = peer.id + " 回传积压达到 70%，已请求整组停录以保留素材"
+                self.stop()
 
     def monitor_fill(self, peer, meta):
         with self.lock:
@@ -1180,10 +1241,20 @@ class Master:
                 list(pool.map(collect, peers))
             with self.lock:
                 self.phase = "packing"
+            m["reconnects"] = {p.id: p.link.retries for p in peers if p.link}
+            if m["mode"] == "V":
+                m["pc_queue_peak_bytes"] = {
+                    p.id: p.writer.peak for p in peers if getattr(p, "writer", None)
+                }
             finalize(folder, m, self.keep_raw)
             self.reset(
                 m["errors"].get("thermal", "") + "，已停止整组，请核对拍摄组"
                 if "thermal" in m["errors"]
+                else m["disk_stop"] + "，整组提前停录并归档"
+                if m.get("disk_stop") and m["state"] == "complete"
+                else m["stream_stop"]
+                + " 回传积压达到 70%，整组已停止并归档，请检查网速或降低码率"
+                if m.get("stream_stop") and m["state"] == "complete"
                 else m["capacity_stop"] + " 暂存达到 85%，整组已停止并归档"
                 if m.get("capacity_stop") and m["state"] == "complete"
                 else ""

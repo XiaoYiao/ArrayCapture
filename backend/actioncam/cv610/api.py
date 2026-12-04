@@ -1,10 +1,10 @@
 """Shared Action Console adapter for SNAP and ArrayCapture. No network I/O on import."""
 
 import asyncio
-import struct
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import threading
@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import capture, snap, thermal, native
+from . import capture, equipment, native, snap, studio, thermal
 from .capture import check, cid, component, save_json
 from .export_frames import export
 from .locator import Locator
@@ -40,6 +40,7 @@ class Settings(BaseModel):
     profile: Literal["4k20", "4k25", "4k26avc", "4k26hevc", "1440p60", "1080p60"] = (
         "4k20"
     )
+    gop: int = Field(default=1, ge=1, le=4)
     rate: int = Field(default=40, ge=4, le=80)
     beacon: bool = True
     transfer: Literal["stream", "store"] = "stream"
@@ -107,6 +108,7 @@ class Service:
         self.epoch = 0
         self.progress = None
         self.isp_results = {}
+        studio.init(self)
 
     def readback(self, k, p):
         r = self.readings.get(k)
@@ -198,7 +200,7 @@ class Service:
         self.data.mkdir(parents=True, exist_ok=True)
         save_json(
             self.data / "settings.json",
-            dict(settings=self.cfg.model_dump(), groups=self.paths),
+            {"settings": self.cfg.model_dump(), "groups": self.paths},
         )
 
     def busy(self):
@@ -252,48 +254,48 @@ class Service:
             try:
                 folder, m = self.group(key)
                 result.append(
-                    dict(
-                        key=key,
-                        path=str(folder),
-                        title=m["project"],
-                        take=m["take"],
-                        state=m["state"],
-                        mode=m["mode"],
-                        protocol=m.get("protocol", "array"),
-                        cameras=m["cameras"],
-                        files=list(m.get("files", {})),
-                        errors=m.get("errors", {}),
-                        spread=m.get("timing", {}).get(
+                    {
+                        "key": key,
+                        "path": str(folder),
+                        "title": m["project"],
+                        "take": m["take"],
+                        "state": m["state"],
+                        "mode": m["mode"],
+                        "protocol": m.get("protocol", "array"),
+                        "cameras": m["cameras"],
+                        "files": list(m.get("files", {})),
+                        "errors": m.get("errors", {}),
+                        "spread": m.get("timing", {}).get(
                             "max_pts_spread_us", m.get("reported_spread_us")
                         ),
-                        profile=m.get("profile"),
-                        counts=m.get("counts", {}),
-                        flagged=m.get("timing", {}).get("flagged_rows"),
-                        transfer=m.get("transfer"),
-                        capacity_stop=m.get("capacity_stop"),
-                        buffer_bytes=m.get("buffer_bytes", {}),
-                        buffer_peak_bytes=m.get("buffer_peak_bytes", {}),
-                        holdover=m.get("timing", {}).get("holdover_frames", {}),
-                        expected=m.get("timing", {}).get("expected_frames"),
-                        timecode=m.get("start_timecode_utc"),
-                        delays=m.get("timing", {}).get("first_pts_after_request_us"),
-                        aliases=m.get("aliases", {}),
-                    )
+                        "profile": m.get("profile"),
+                        "counts": m.get("counts", {}),
+                        "flagged": m.get("timing", {}).get("flagged_rows"),
+                        "transfer": m.get("transfer"),
+                        "capacity_stop": m.get("capacity_stop"),
+                        "buffer_bytes": m.get("buffer_bytes", {}),
+                        "buffer_peak_bytes": m.get("buffer_peak_bytes", {}),
+                        "holdover": m.get("timing", {}).get("holdover_frames", {}),
+                        "expected": m.get("timing", {}).get("expected_frames"),
+                        "timecode": m.get("start_timecode_utc"),
+                        "delays": m.get("timing", {}).get("first_pts_after_request_us"),
+                        "aliases": m.get("aliases", {}),
+                    }
                 )
             except (OSError, ValueError, KeyError):
                 result.append(
-                    dict(
-                        key=key,
-                        path=self.paths[key],
-                        title="清单暂不可读",
-                        take=Path(self.paths[key]).name,
-                        state="review",
-                        mode="?",
-                        protocol="?",
-                        cameras=[],
-                        files=[],
-                        errors={},
-                    )
+                    {
+                        "key": key,
+                        "path": self.paths[key],
+                        "title": "清单暂不可读",
+                        "take": Path(self.paths[key]).name,
+                        "state": "review",
+                        "mode": "?",
+                        "protocol": "?",
+                        "cameras": [],
+                        "files": [],
+                        "errors": {},
+                    }
                 )
         return result
 
@@ -305,53 +307,54 @@ class Service:
                 with self.master.lock:
                     phase, _waiting, active, error = self.master.status()
                     peers = [
-                        dict(
-                            id=c,
-                            ip=p.addr,
-                            active=c in active,
-                            yuv=p.yuv,
-                            profiles=p.profiles,
-                            protected=p.thermal,
-                            native=p.native,
-                            max_rate=getattr(p, "max_rate", 65),
-                            capacity=getattr(p, "capacity", 0),
-                            used=getattr(p, "used", 0),
-                            store=getattr(p, "store", False),
-                            raw=getattr(p, "raw", False),
-                            exposure=self.readback(c, p),
-                            exposure_error=self.exposure_errors.get(c, ""),
-                            temperature=self.temperatures.get(c, p.addr),
-                        )
+                        {
+                            "id": c,
+                            "ip": p.addr,
+                            "active": c in active,
+                            "yuv": p.yuv,
+                            "profiles": p.profiles,
+                            "protected": p.thermal,
+                            "native": p.native,
+                            "max_rate": getattr(p, "max_rate", 65),
+                            "capacity": getattr(p, "capacity", 0),
+                            "used": getattr(p, "used", 0),
+                            "store": getattr(p, "store", False),
+                            "raw": getattr(p, "raw", False),
+                            "exposure": self.readback(c, p),
+                            "exposure_error": self.exposure_errors.get(c, ""),
+                            "temperature": self.temperatures.get(c, p.addr),
+                        }
                         for c, p in {
                             **self.master.waiting,
                             **self.master.active,
                         }.items()
                     ]
-            return dict(
-                adapter="cv610",
-                locating=self.locator.state() if self.locator else None,
-                legacy_targets=self.legacy_clock.ids if self.legacy_clock else [],
-                legacy_error=self.legacy_clock.error if self.legacy_clock else "",
-                settings=self.cfg.model_dump(),
-                devices=[
+            return {
+                "studio": equipment.overview(self),
+                "adapter": "cv610",
+                "locating": self.locator.state() if self.locator else None,
+                "legacy_targets": self.legacy_clock.ids if self.legacy_clock else [],
+                "legacy_error": self.legacy_clock.error if self.legacy_clock else "",
+                "settings": self.cfg.model_dump(),
+                "devices": [
                     dict(r, temperature=self.temperatures.get(k, r["ip"]))
                     for k, r in self.devices.items()
                 ],
-                failures=self.failures,
-                peers=peers,
-                phase=phase,
-                task=self.task,
-                message=error or self.message,
-                groups=self.groups(),
-                isp=self.isp_results,
-                active_transfer=self.master.meta.get("transfer")
+                "failures": self.failures,
+                "peers": peers,
+                "phase": phase,
+                "task": self.task,
+                "message": error or self.message,
+                "groups": self.groups(),
+                "isp": self.isp_results,
+                "active_transfer": self.master.meta.get("transfer")
                 if self.master and phase not in ("idle", "off")
                 else None,
-                armed_mode=self.master.meta["mode"]
+                "armed_mode": self.master.meta["mode"]
                 if self.master and phase not in ("idle", "off")
                 else None,
-                received=len(self.progress["files"]) if self.progress else 0,
-            )
+                "received": len(self.progress["files"]) if self.progress else 0,
+            }
 
     def launch(self, name, work, allow_ready=False):
         if allow_ready and self.master and self.master.phase == "ready":
@@ -488,6 +491,7 @@ class Service:
                 with self.lock:
                     self.devices, self.failures, self.isp_results = found, errors, {}
                     self.temperatures.start()
+                studio.monitor(self)
                 return f"已核对 {len(found)} 台，未接入 {len(errors)} 台"
 
             self.launch("查询相机", work)
@@ -520,9 +524,9 @@ class Service:
                             live = snap.isp(ip, "GETISPLIVE")
                         except (OSError, ValueError):
                             live = "本机未提供实时值"
-                        return row["id"], dict(config=config, live=live)
+                        return row["id"], {"config": config, "live": live}
                     except Exception as exc:
-                        return row["id"], dict(error=str(exc))
+                        return row["id"], {"error": str(exc)}
 
                 with ThreadPoolExecutor(max_workers=12) as pool:
                     results = dict(pool.map(one, rows))
@@ -553,19 +557,19 @@ class Service:
             )
             folder = Path(self.cfg.folder) / self.cfg.project / name
             folder.mkdir(parents=True)
-            meta = dict(
-                project=self.cfg.project,
-                take=name,
-                protocol="snap",
-                phase_requested=bool(self.legacy_clock),
-                mode="P",
-                state="preparing",
-                cameras=ids,
-                addresses={r["id"]: r["ip"] for r in rows},
-                aliases=self.cfg.aliases,
-                files={},
-                errors={},
-            )
+            meta = {
+                "project": self.cfg.project,
+                "take": name,
+                "protocol": "snap",
+                "phase_requested": bool(self.legacy_clock),
+                "mode": "P",
+                "state": "preparing",
+                "cameras": ids,
+                "addresses": {r["id"]: r["ip"] for r in rows},
+                "aliases": self.cfg.aliases,
+                "files": {},
+                "errors": {},
+            }
             save_json(folder / "manifest.json", meta)
             self.register(folder)
             self.progress = meta
@@ -595,6 +599,7 @@ class Service:
                     self.cfg.bind, self.cfg.port, self.cfg.beacon
                 )
                 self.temperatures.start()
+                studio.monitor(self)
                 if self.read_thread is None:
                     self.read_thread = threading.Thread(
                         target=self.watch_exposure, daemon=True
@@ -632,13 +637,24 @@ class Service:
                         self.cfg.keep,
                         self.cfg.profile,
                         self.cfg.transfer,
+                        gop=self.cfg.gop,
                     )
                     m.meta["aliases"] = self.cfg.aliases
+                    try:
+                        m.meta["imaging"] = {
+                            k: equipment.color(self.cfg.bind, p)
+                            for k, p in m.active.items()
+                            if getattr(p, "pro", False)
+                        }
+                    except Exception:
+                        m.reset("画质回读失败")
+                        raise
                     self.sample_exposure()
                     return "机位已就绪，请同步触发"
 
                 self.launch("等待全部机位就绪", work)
             elif op == "go":
+                check(not self.task, "请等待当前任务结束")
                 check(m.phase == "ready", "请先预备")
                 m.meta["exposure_readback"] = {
                     k: self.readback(k, p) for k, p in m.active.items() if p.native
@@ -647,6 +663,7 @@ class Service:
             elif op == "stop":
                 m.stop()
             elif op == "cancel":
+                check(not self.task, "请使用当前任务的取消按钮")
                 check(m.phase == "ready", "只可取消尚未触发的预备")
                 m.reset()
             else:
@@ -674,6 +691,22 @@ def invoke(fn, *args):
         return service.state()
     except (ValueError, OSError, KeyError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/studio")
+def pro(req: studio.Request):
+    return invoke(studio.execute, service, req)
+
+
+@router.get("/board.png")
+def board_png():
+    from .vision import pattern
+
+    return Response(
+        pattern(),
+        media_type="image/png",
+        headers={"Content-Disposition": "attachment; filename=charuco-7x10.png"},
+    )
 
 
 @router.get("/state")

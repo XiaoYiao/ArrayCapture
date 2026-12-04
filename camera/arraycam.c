@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "modes.h"
 #include "ss_mpi_sys_mem.h"
 #include "ss_mpi_vb.h"
@@ -108,11 +109,15 @@ static void cleanup(void){
     if(receiving)ss_mpi_venc_stop_chn(ENC);
     if(have_enc)ss_mpi_venc_destroy_chn(ENC);
 }
+static int gop_seconds=1;
+static atomic_llong last_utc,last_pts,last_rtt,last_index,queued_bytes;
+static atomic_uint last_hold,link_retries;
+extern int burst_count;
 static int prepare(int photo,unsigned rate){
     ot_vpss_chn_attr base={0}; CHECK(ss_mpi_vpss_get_chn_attr(GROUP,0,&base));
     if(base.width!=selected->w||base.height!=selected->h)return -1;
     if(photo==3){
-        ot_vi_frame_dump_attr dump={.enable=TD_TRUE,.depth=2};
+        ot_vi_frame_dump_attr dump={.enable=TD_TRUE,.depth=burst_count?burst_count:2};
         CHECK(ss_mpi_vi_set_pipe_frame_dump_attr(0,&dump));
         return 0;
     }
@@ -135,7 +140,7 @@ static int prepare(int photo,unsigned rate){
         a.venc_attr.h265_attr.frame_buf_ratio=75;
         a.gop_attr.normal_p.ip_qp_delta=2;
         a.rc_attr.rc_mode=avc?OT_VENC_RC_MODE_H264_CBR:OT_VENC_RC_MODE_H265_CBR;
-        a.rc_attr.h265_cbr=(ot_venc_h265_cbr){.gop=selected->fps,.stats_time=1,.src_frame_rate=selected->fps,.dst_frame_rate=selected->fps,.bit_rate=rate};
+        a.rc_attr.h265_cbr=(ot_venc_h265_cbr){.gop=selected->fps*gop_seconds,.stats_time=1,.src_frame_rate=selected->fps,.dst_frame_rate=selected->fps,.bit_rate=rate};
     }
     CHECK(ss_mpi_venc_create_chn(ENC,&a));have_enc=1;
     if(photo){ot_venc_jpeg_param p={0};CHECK(ss_mpi_venc_get_jpeg_param(ENC,&p));p.qfactor=97;CHECK(ss_mpi_venc_set_jpeg_param(ENC,&p));}
@@ -299,7 +304,12 @@ static int acquire(int fd,int photo){
             }else failure="clock_expired";
         }
         i64 stamp=good?local+cs.offset:0;
-        int finish=end&&stamp>=end-(500000/selected->fps);
+        /* All cameras receive the same integral frame window. Independent
+           oscillators can cross a half-frame boundary near STOP. Finish on the
+           common count, with a hard time bound if acquisition fell behind.
+           Retain every actual PTS for the host drift and cadence audit. */
+        i64 planned=end?((end-start)*selected->fps+500000)/1000000:0;
+        int finish=end&&((i64)seq>=planned||stamp>=end+50000);
         int use=start&&good&&stamp>=start-(500000/selected->fps)&&!finish;
         if(use&&!photo&&seq%300==0)fprintf(stderr,"input %u latency_us=%lld\n",seq,pts()-local);
         int sent=0;
@@ -321,13 +331,18 @@ static int acquire(int fd,int photo){
         if(!use)continue;
         if(photo>=2){seq=1;break;}
         if(photo?output(fd,local,stamp,cs.rtt,seq,photo,0):submit(local,stamp,cs.rtt,seq,held_ms))return -1;
-        if(!photo)remember_tc(local,stamp,start,seq,held_ms);
+        if(!photo){
+            remember_tc(local,stamp,start,seq,held_ms);
+            atomic_store(&last_pts,local);atomic_store(&last_rtt,cs.rtt);atomic_store(&last_hold,held_ms);
+            atomic_store(&last_utc,stamp);atomic_store(&last_index,seq+1);
+        }
         seq++;
         if(photo)break;
     }
     if(quit||!seq)return -1;
     return (int)seq;
 }
+#include "burst.inc"
 static int link_fd;
 int shot_kind;
 static unsigned bitrate;
@@ -342,7 +357,7 @@ static int record(int fd,int photo,unsigned rate){
     if(!photo&&pthread_create(&q.thread,NULL,sender,NULL))return -1;
     enc.fd=fd;
     if(!photo&&pthread_create(&enc.thread,NULL,drain,NULL))return -1;
-    int seq=acquire(fd,photo);
+    int seq=burst_count?burst(fd):acquire(fd,photo);
     if(!photo){
         pthread_mutex_lock(&enc.lock);enc.done=1;pthread_cond_signal(&enc.wake);pthread_mutex_unlock(&enc.lock);
         pthread_join(enc.thread,NULL);
@@ -367,6 +382,7 @@ static int record(int fd,int photo,unsigned rate){
     else snprintf(buf,sizeof buf,"DONE %d\n",seq);
     return tx(fd,buf,strlen(buf));
 }
+#include "rejoin.inc"
 #include "preview.inc"
 int run_take(void){return native_session();}
 #include "supervisor.inc"

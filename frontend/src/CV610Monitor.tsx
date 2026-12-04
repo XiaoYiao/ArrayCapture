@@ -1,3 +1,4 @@
+import { scopes } from "./scopes";
 import React, { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize, ScanLine, Grid3X3 } from "lucide-react";
 import "./cv610-monitor.css";
@@ -11,6 +12,8 @@ type Props = {
   close: () => void;
 };
 type Options = {
+  hist: boolean;
+  zebra: boolean;
   zoom: number;
   grid: boolean;
   edges: boolean;
@@ -144,6 +147,8 @@ function Tile({
     ctx.drawImage(im, x, y, iw, ih);
     ctx.restore();
     setScore(detail(ctx, bx, by, size, size, opts.edges));
+    if (opts.hist || opts.zebra)
+      scopes(ctx, im, x, y, iw, ih, d, opts.zebra, opts.hist);
     if (opts.reticle) {
       ctx.strokeStyle = "#d7fcb3";
       ctx.lineWidth = 1.4 * d;
@@ -391,6 +396,8 @@ export default function CV610Monitor({
   const [opts, O] = useState<Options>({
     zoom: 0,
     grid: true,
+    hist: false,
+    zebra: false,
     edges: false,
     full: false,
     reticle: true,
@@ -469,6 +476,20 @@ export default function CV610Monitor({
             </button>
             <button
               className="btn"
+              aria-pressed={opts.hist}
+              onClick={() => O({ ...opts, hist: !opts.hist })}
+            >
+              RGB 直方图
+            </button>
+            <button
+              className="btn"
+              aria-pressed={opts.zebra}
+              onClick={() => O({ ...opts, zebra: !opts.zebra })}
+            >
+              明暗斑马纹
+            </button>
+            <button
+              className="btn"
               aria-pressed={opts.edges}
               onClick={() => O({ ...opts, edges: !opts.edges })}
             >
@@ -482,7 +503,8 @@ export default function CV610Monitor({
               : opts.full
                 ? "4K 原图刷新较慢，适合静态对焦。"
                 : "使用副码流取景。"}
-            点击目标选取对焦区域，放大后拖动画面。手动转动镜头时，在相同构图、倍率和光线下比较读数，越高通常越清晰。噪声也会影响读数。
+            黄色标出任一通道 ≥250，蓝色标出全部通道
+            ≤5。中心和四角按左上、右上、左下、右下显示预览细节分数。点击目标选取对焦区域，放大后拖动画面。手动转动镜头时，在相同构图、倍率和光线下比较读数，越高通常越清晰。噪声也会影响读数。
           </p>
         </>
       )}

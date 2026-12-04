@@ -1,3 +1,5 @@
+import Studio, { SyncPanel, type StudioState } from "./Studio";
+import { SlidersHorizontal } from "lucide-react";
 import Exposure, { type Reading } from "./CV610Exposure";
 import Monitor from "./CV610Monitor";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +31,7 @@ const formats = {
 };
 type Profile = keyof typeof formats;
 type Settings = {
+  gop?: number;
   transfer: "stream" | "store";
   profile: Profile;
   bind: string;
@@ -93,6 +96,7 @@ type Group = {
   aliases?: Record<string, string>;
 };
 type State = {
+  studio?: StudioState;
   locating?: {
     id: string;
     ip: string;
@@ -136,6 +140,7 @@ const pages = [
   ["devices", "设备与预览", Network],
   ["capture", "同步采集", Camera],
   ["groups", "拍摄组", Layers],
+  ["studio", "专业工具", SlidersHorizontal],
 ] as const;
 
 async function request(path: string, body?: unknown): Promise<State> {
@@ -1072,6 +1077,25 @@ export default function CV610Console() {
                 </div>
               </>
             )}
+            {page === "studio" && s.studio && (
+              <>
+                {selection}
+                <Studio
+                  data={s.studio}
+                  ids={ids}
+                  peers={s.peers}
+                  groups={s.groups}
+                  rate={cfg.rate}
+                  profile={cfg.profile}
+                  phase={s.phase}
+                  disabled={disabled}
+                  run={run}
+                />
+              </>
+            )}
+            {page === "capture" && s.studio && (
+              <SyncPanel value={s.studio.sync} />
+            )}
             {page === "capture" && (
               <div className="ac-work ac-shoot">
                 <div className="ac-primary">
@@ -1196,6 +1220,23 @@ export default function CV610Console() {
                               : "H.265"}
                           </p>
                           <div className="cv-bar">
+                            <label>
+                              关键帧间隔{" "}
+                              <select
+                                className="pro-select"
+                                value={cfg.gop || 1}
+                                disabled={disabled}
+                                onChange={(e) =>
+                                  patch({ gop: +e.target.value })
+                                }
+                              >
+                                {[1, 2, 3, 4].map((n) => (
+                                  <option key={n} value={n}>
+                                    {n} 秒
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                             <label>
                               单机 Mbps
                               <input

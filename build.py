@@ -1,7 +1,12 @@
 """Reproducible ARM builds against the local CV610 SDK. Never accesses hardware."""
 
+import hashlib
+import os
+import re
+import struct
+import subprocess
+import tempfile
 from pathlib import Path
-import re, os, sys, subprocess, tempfile, hashlib, struct
 
 W = Path(__file__).resolve().parent
 D = Path(os.environ["AC_DEPS"]).resolve()
@@ -24,7 +29,24 @@ env = dict(
 
 
 def make(name, files, defs=()):
-    objs = []
+    auth = B / "auth.o"
+    subprocess.run(
+        [
+            Z,
+            "build-obj",
+            C / "auth.zig",
+            "-target",
+            "arm-linux-musleabi",
+            "-mcpu=cortex_a7",
+            "-O",
+            "ReleaseSmall",
+            "-fno-stack-check",
+            "-femit-bin=" + str(auth),
+        ],
+        check=True,
+        env=env,
+    )
+    objs = [auth]
     for p in files:
         obj = B / (name + "_" + p.stem + ".o")
         objs.append(obj)
@@ -63,7 +85,29 @@ def make(name, files, defs=()):
             args += ["-I", i]
         args += ["-D" + x for x in defs]
         subprocess.run(args + ["-c", p, "-o", obj], check=True, env=env)
-    libs = "ss_mpi ss_mpi_sysmem ss_mpi_sysbind ss_mpi_syskol ss_mpi_isp ot_mpi_isp ss_mpi_ae ss_mpi_awb dehaze drc ldci ir_auto extend_stats calcflicker bnr acs securec c m gcc gcc_eh".split()
+    libs = [
+        "ss_mpi",
+        "ss_mpi_sysmem",
+        "ss_mpi_sysbind",
+        "ss_mpi_syskol",
+        "ss_mpi_isp",
+        "ot_mpi_isp",
+        "ss_mpi_ae",
+        "ss_mpi_awb",
+        "dehaze",
+        "drc",
+        "ldci",
+        "ir_auto",
+        "extend_stats",
+        "calcflicker",
+        "bnr",
+        "acs",
+        "securec",
+        "c",
+        "m",
+        "gcc",
+        "gcc_eh",
+    ]
     subprocess.run(
         [
             Z,
@@ -107,7 +151,9 @@ if __name__ == "__main__":
     )
     pairs = [
         (int(k, 16), int(v, 16))
-        for k, v in re.findall(r"\{\s*(0x[\da-f]+)\s*,\s*(0x[\da-f]+)\s*\}", cfg, re.I)
+        for k, v in re.findall(
+            r"\{\s*(0x[\da-f]+)\s*,\s*(0x[\da-f]+)\s*\}", cfg, re.IGNORECASE
+        )
     ]
     values = dict(pairs)
     values[0x4837] = 0x10

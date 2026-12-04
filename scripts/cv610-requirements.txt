@@ -3,3 +3,7 @@ starlette==1.6.0
 uvicorn==0.53.0
 pydantic==2.13.5
 pillow==12.3.0
+
+numpy>=1.26,<3
+opencv-contrib-python-headless>=4.10,<5
+rawpy>=0.22,<1

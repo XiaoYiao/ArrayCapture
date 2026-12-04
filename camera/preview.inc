@@ -1,6 +1,9 @@
 /* Native ArrayCapture service. Restrict to the configured controller and
  * require the expected camera ID on every request. No filesystem media cache. */
 #include "exposure.inc"
+#include "look.inc"
+#include <fcntl.h>
+#include "update.inc"
 static const char *camera_id;
 int idle_view;
 static atomic_int clients;
@@ -105,7 +108,16 @@ static void *client(void *arg){
     if(blocked())goto done;
     int n=read_op(cmd,op,id,&us,&iso);
     if(n<2||strcmp(id,camera_id))goto done;
-    if((n==2&&!strcmp(op,"GET"))||(n==4&&!strcmp(op,"SET"))){
+    if(!strcmp(op,"UPDATE")&&fd==first_fd)maintenance(fd);
+    else if(!strcmp(op,"KLOG"))diagnostic_reply(fd);
+    else if(!strcmp(op,"INFO"))health_reply(fd);
+    else if(!strcmp(op,"LOOK"))look_reply(fd,NULL);
+    else if(!strcmp(op,"COLOR")&&strlen(cmd)>strlen(id)+7)look_reply(fd,cmd+strlen(id)+7);
+    else if(!strcmp(op,"TEMPSET")&&n==4&&selected&&valid_pair(us,iso)){
+        pthread_mutex_lock(&ae_lock);int rc=apply_pair(us,iso);pthread_mutex_unlock(&ae_lock);
+        if(!rc)tx(fd,"OK\n",3);
+    }
+    else if((n==2&&!strcmp(op,"GET"))||(n==4&&!strcmp(op,"SET"))){
         exposure_reply(fd,id,n==4,us,iso);
     }else if(n==2&&!strcmp(op,"FIND")){
         static const unsigned char burst[65536]={0};
@@ -116,6 +128,10 @@ static void *client(void *arg){
             last_view=seconds_now();
             if(quit||blocked()||jpeg_send(fd,ch,first))break;
             first=0;
+            /* Leave headroom for the original stream on a 100 Mbps link. */
+            i64 backlog=atomic_load(&queued_bytes);
+            if(stream&&!deferred&&backlog>4*MIB)
+                usleep(backlog>24*MIB?350000:90000);
         }while(stream);
     }
 done:
@@ -158,7 +174,7 @@ static void *serve_local(void *unused){
     return NULL;
 }
 static int native_session(void){
-    if(init_ae()||jpeg_init(1)||(idle_view&&jpeg_init(0)))return -1;
+    if(init_ae()||init_look()||jpeg_init(1)||(idle_view&&jpeg_init(0)))return -1;
     last_view=seconds_now();
     pthread_t server,clock;
     if(pthread_create(&clock,NULL,clock_worker,NULL))return -1;
@@ -167,7 +183,7 @@ static int native_session(void){
     if(idle_view){
         while(!quit&&!blocked()&&seconds_now()-last_view<4)usleep(50000);
     }else{
-        rc=record(link_fd,shot_kind,bitrate);
+        rc=bridged_record(link_fd,shot_kind,bitrate);
         cleanup();
     }
     quit=1;pthread_join(clock,NULL);pthread_join(server,NULL);

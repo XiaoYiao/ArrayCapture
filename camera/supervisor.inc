@@ -54,11 +54,12 @@ static void maintain(void){
 }
 static int serve(int fd,const char *id){
     char buf[180],mode,profile[24];unsigned rate;
-    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 DDR7 STORE7 MAX80 TC8 4k26avc 4k26hevc 4k20 4k25 1440p60 1080p60\n",id);
+    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 DDR7 STORE7 MAX80 TC8 PRO9 LINK9 4k26avc 4k26hevc 4k20 4k25 1440p60 1080p60\n",id);
     if(tx(fd,buf,strlen(buf)))return -1;
     unsigned resume=0;
     while(!quit){
         maintain();
+        if(restart_requested)return -1;
         if(resume&&seconds_now()>=resume){
             int on=1;setsockopt(fd,SOL_SOCKET,SO_KEEPALIVE,&on,sizeof on);resume=0;
         }
@@ -83,6 +84,13 @@ static int serve(int fd,const char *id){
     if(!permitted())return -1;
     stop_view();
     if(!permitted())return -1;
+    burst_count=burst_pre=0;gop_seconds=1;token[0]=0;
+    char *opt=strstr(buf," BURST ");
+    if(opt&&(mode!='R'||sscanf(opt," BURST %d %d",&burst_count,&burst_pre)!=2||burst_count<2||burst_count>8||burst_pre<0||burst_pre>=burst_count))return -1;
+    opt=strstr(buf," GOP ");
+    if(opt&&(sscanf(opt," GOP %d",&gop_seconds)!=1||gop_seconds<1||gop_seconds>4))return -1;
+    opt=strstr(buf," LINK9 ");
+    if(opt&&(mode!='V'||sscanf(opt," LINK9 %32[0-9a-f]",token)!=1||strlen(token)!=32))return -1;
     buffered=mode=='V'&&strstr(buf," DDR7")!=NULL;
     deferred=buffered&&strstr(buf," STORE7")!=NULL;
     shot_kind=mode=='R'?3:mode=='L'?2:mode=='P';bitrate=rate;
@@ -112,8 +120,9 @@ int main(int argc,char **argv){
     pid_t guard_pid=start_guard(argv[3]);if(guard_pid<0)return 1;
     listener=listen_local();if(listener<0)return 1;
     signal(SIGALRM,watchdog);alarm(12);
-    while(!quit){
+    while(!quit&&!restart_requested){
         maintain();
+        if(restart_requested)break;
         int fd=connect_pc(SOCK_STREAM);
         if(fd>=0){
             int yes=1,secs=15,interval=5,tries=3;
@@ -123,9 +132,9 @@ int main(int argc,char **argv){
             setsockopt(fd,IPPROTO_TCP,TCP_KEEPCNT,&tries,sizeof tries);
             control_fd=fd;serve(fd,argv[3]);control_fd=-1;close(fd);
         }
-        for(int i=0;i<(fd<0?10:2)&&!quit;i++){maintain();usleep(100000);}
+        for(int i=0;i<(fd<0?10:2)&&!quit&&!restart_requested;i++){maintain();usleep(100000);}
     }
     alarm(0);stop_view();
     kill(guard_pid,SIGTERM);waitpid(guard_pid,NULL,0);
-    return 0;
+    return restart_requested?76:0;
 }

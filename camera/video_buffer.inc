@@ -84,7 +84,7 @@ static void *sender(void *unused){
         int rc=tx(q.fd,data,n);
         pthread_mutex_lock(&q.lock);
         if(rc){q.failed=1;break;}
-        q.read=(q.read+n)%q.capacity;q.bytes-=n;
+        q.read=(q.read+n)%q.capacity;q.bytes-=n;atomic_store(&queued_bytes,q.bytes);
     }
     pthread_mutex_unlock(&q.lock);return NULL;
 }
@@ -100,7 +100,7 @@ static int enqueue(const char *hdr,size_t hn,const ot_venc_stream *s,size_t len)
         const ot_venc_pack *v=&s->pack[i];
         append_bytes(v->addr+v->offset,v->len-v->offset);
     }
-    if(q.bytes>q.peak)q.peak=q.bytes;
+    atomic_store(&queued_bytes,q.bytes);if(q.bytes>q.peak)q.peak=q.bytes;
     pthread_cond_signal(&q.wake);
     pthread_mutex_unlock(&q.lock);return 0;
 }

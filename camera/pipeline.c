@@ -58,6 +58,10 @@ int main(int argc,char **argv){
  ot_vb_cfg vb={0};vb.max_pool_cnt=32;
  vb.common_pool[0].blk_size=((w*h*2+1048575)/1048576+1)*1048576;
  vb.common_pool[0].blk_cnt=15;
+#ifdef AGENT
+ extern int burst_count;
+ if(shot_kind==3)vb.common_pool[0].blk_cnt+=burst_count;
+#endif
  ot_vpss_grp_attr grp={0};sample_vpss_chn_attr ch={0};
  sample_comm_vpss_get_default_grp_attr(&grp);grp.max_width=w;grp.max_height=h;
  sample_comm_vpss_get_default_chn_attr(&ch.chn_attr[0]);ch.chn_array_size=OT_VPSS_MAX_PHYS_CHN_NUM;
