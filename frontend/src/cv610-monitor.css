@@ -1,0 +1,158 @@
+.cv-shell .cv-monitor {
+  background: #15201c;
+  color: #f3f7ef;
+  animation: monitor-in 0.25s cubic-bezier(0.2, 0.75, 0.2, 1);
+  transition:
+    opacity 0.2s,
+    transform 0.25s;
+  overflow: auto;
+}
+.cv-monitor:fullscreen {
+  padding: 20px;
+  border: 0;
+  border-radius: 0;
+}
+.cv-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 14px;
+}
+.cv-monitor-grid.solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cv-monitor-tile {
+  min-width: 0;
+  border-radius: 12px;
+  background: #0a0f0d;
+  overflow: hidden;
+  padding: 10px;
+  animation: monitor-in 0.22s ease-out;
+}
+.cv-monitor-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px;
+  color: #b9d6be;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.cv-monitor-line strong {
+  color: #fff;
+}
+.cv-monitor-tile canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  cursor: zoom-in;
+  transition: opacity 0.2s;
+  background: #090d0c;
+}
+.cv-monitor-tile.large canvas {
+  height: clamp(220px, 53vh, 780px);
+  aspect-ratio: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.cv-monitor:fullscreen .large canvas {
+  height: max(200px, calc(100dvh - 272px));
+}
+.cv-monitor-tile.stale canvas {
+  opacity: 0.36;
+}
+.cv-monitor-tile.stale .cv-monitor-line {
+  color: #ffc987;
+}
+.cv-shell .cv-monitor button[aria-pressed="true"] {
+  color: #132619;
+  background: #c6e4ad;
+}
+.cv-monitor select {
+  max-width: 100%;
+  color: #fff;
+  background: #15201c;
+  padding: 7px;
+  border-radius: 8px;
+}
+@keyframes monitor-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell .cv-monitor,
+  .cv-monitor-tile,
+  .cv-monitor-tile canvas {
+    animation: none;
+    transition: none;
+  }
+}
+.cv-locate {
+  position: sticky;
+  top: 8px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px;
+  margin: 12px 0;
+  background: #21362c;
+  color: #f4faeb;
+  border: 1px solid #86ae74;
+  border-radius: 15px;
+  box-shadow: 0 6px 24px #0004;
+  animation: monitor-in 0.22s ease-out;
+}
+.cv-locate > div {
+  flex: 1;
+  min-width: 190px;
+  line-height: 1.65;
+}
+.cv-signal {
+  width: 17px;
+  height: 17px;
+  border: 1px solid #bbdf90;
+  border-radius: 50%;
+  background: #182a22;
+  transition:
+    background 0.13s,
+    box-shadow 0.13s;
+}
+.cv-signal.on {
+  background: #c9ff81;
+  box-shadow: 0 0 18px #b4fa71;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-locate,
+  .cv-signal {
+    animation: none;
+    transition: none;
+  }
+}
+
+.cv-shell .cv-device small.cv-heat {
+  font-weight: 600;
+  white-space: normal;
+}
+.cv-shell .cv-device .cv-heat.normal {
+  color: #bdeaa0;
+}
+.cv-shell .cv-device .cv-heat.warning {
+  color: #ffcf73;
+}
+.cv-shell .cv-device .cv-heat.cooling,
+.cv-shell .cv-device .cv-heat.fault {
+  color: #ff9f90;
+}
+.cv-shell .cv-heat-alert {
+  display: block;
+  line-height: 1.6;
+}

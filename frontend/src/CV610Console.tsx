@@ -1,0 +1,1170 @@
+import Exposure, { type Reading } from "./CV610Exposure";
+import Monitor from "./CV610Monitor";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Camera,
+  ChevronRight,
+  Layers,
+  Radio,
+  FolderOpen,
+  Video,
+  Square,
+  Play,
+  Eye,
+  Check,
+  ArrowLeft,
+  Network,
+  Image as Photo,
+} from "lucide-react";
+import { useProductionMotion } from "./productionMotion";
+import "./cv610.css";
+
+const formats = {
+  "1440p60": "2560 × 1440 · 60 fps",
+  "1080p60": "1920 × 1080 · 60 fps",
+  "4k25": "3840 × 2160 · 25 fps",
+  "4k20": "3840 × 2160 · 20 fps",
+};
+type Profile = keyof typeof formats;
+type Settings = {
+  profile: Profile;
+  bind: string;
+  targets: string[];
+  folder: string;
+  project: string;
+  port: number;
+  upload_port: number;
+  rate: number;
+  beacon: boolean;
+  keep: boolean;
+  aliases: Record<string, string>;
+};
+type Device = {
+  native?: boolean;
+  raw?: boolean;
+  exposure?: Reading | null;
+  exposure_error?: string;
+  protected?: boolean;
+  temperature?: {
+    state: "normal" | "warning" | "cooling" | "fault";
+    c: number | null;
+    peak: number | null;
+  } | null;
+  id: string;
+  ip: string;
+  firmware?: string;
+  mac?: string;
+  busy?: boolean;
+  active?: boolean;
+  profiles?: Profile[];
+  yuv?: boolean;
+  checked?: number;
+};
+type Group = {
+  profile?: Profile;
+  key: string;
+  title: string;
+  take: string;
+  path: string;
+  state: string;
+  protocol: string;
+  mode: string;
+  cameras: string[];
+  files: string[];
+  errors: Record<string, string>;
+  delays?: number[];
+  spread?: number;
+  counts?: Record<string, number>;
+  flagged?: number;
+  expected?: number;
+  timecode?: string;
+  aliases?: Record<string, string>;
+};
+type State = {
+  locating?: {
+    id: string;
+    ip: string;
+    pulse: boolean;
+    on: boolean;
+    frames: number;
+    bytes: number;
+  };
+  settings: Settings;
+  devices: Device[];
+  peers: Device[];
+  phase: string;
+  task: string;
+  message: string;
+  received: number;
+  groups: Group[];
+  failures: Record<string, string>;
+  isp: Record<string, { config?: string; live?: string; error?: string }>;
+  legacy_targets: string[];
+  legacy_error: string;
+  armed_mode?: string;
+};
+const api = "/api/v2/cv610/";
+const phases: Record<string, string> = {
+  off: "接收未启动",
+  idle: "等待相机",
+  arming: "正在预备",
+  ready: "已就绪",
+  shooting: "正在收图",
+  recording: "录像中",
+  draining: "正在收尾",
+  packing: "正在封装",
+  complete: "已归档",
+  review: "需检查",
+  receiving: "接收中",
+  checking: "校验中",
+  preparing: "准备中",
+};
+const pages = [
+  ["devices", "设备与预览", Network],
+  ["capture", "同步采集", Camera],
+  ["groups", "拍摄组", Layers],
+] as const;
+
+async function request(path: string, body?: unknown): Promise<State> {
+  const r = await fetch(
+    api + path,
+    body === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Action-Console": "1",
+          },
+          body: JSON.stringify(body),
+        },
+  );
+  const v = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof v.detail === "string" ? v.detail : JSON.stringify(v.detail),
+    );
+  return v;
+}
+function Groups({
+  groups,
+  run,
+  disabled,
+}: {
+  groups: Group[];
+  run: (p: string, b?: unknown) => void;
+  disabled: boolean;
+}) {
+  const [step, S] = useState(20);
+  return (
+    <>
+      {!groups.length && (
+        <section className="panel cv-empty">
+          <Layers />
+          <h2>尚无阵列拍摄组</h2>
+          <p>
+            完成一次拍照或录像后，可在这里查看逐机素材、时间检查和保存位置。
+          </p>
+        </section>
+      )}
+      {groups.map((g) => {
+        const path = "groups/" + g.key + "/";
+        return (
+          <section className="panel" key={g.key}>
+            <div className="cv-bar">
+              <h2>{g.title}</h2>
+              <span className={"cv-tag " + g.state}>
+                {phases[g.state] || g.state}
+              </span>
+            </div>
+            <p>
+              {g.profile && formats[g.profile] + "　·　"}
+              {g.take}　·　
+              {g.mode === "V"
+                ? "录像"
+                : g.mode === "R"
+                  ? "传感器 RAW · DNG"
+                  : g.mode === "L"
+                    ? "YUV 原帧 + PNG"
+                    : "JPEG 照片"}
+              　·　
+              {g.files.length}/{g.cameras.length} 台　·　
+              {g.protocol === "snap" ? "SNAP" : "ArrayCapture"}
+            </p>
+            <p className="cv-path">{g.path}</p>
+            {g.mode === "V" && g.expected != null && (
+              <p>
+                每机预期 {g.expected} 帧 · 时间检查异常 {g.flagged} 组 · 实收{" "}
+                {Object.entries(g.counts || {})
+                  .map(([id, n]) => (g.aliases?.[id] || id) + " " + n + " 帧")
+                  .join(" / ")}
+              </p>
+            )}
+            {g.delays && (
+              <p>
+                主机下发到首帧时间戳{" "}
+                {g.delays.map((v) => (v / 1000).toFixed(2)).join(" 至 ")}{" "}
+                ms。实际曝光同步需用光学计时板验证。
+              </p>
+            )}
+            <div className="cv-bar">
+              <span>
+                {g.timecode ? "UTC " + g.timecode + "　" : ""}
+                {g.cameras.length === 1
+                  ? "单机拍摄，未测机间同步"
+                  : g.spread != null
+                    ? "最大时间戳差 " + (g.spread / 1000).toFixed(3) + " ms"
+                    : "无可比较的跨机时间戳"}
+              </span>
+              <button className="btn" onClick={() => run(path + "open")}>
+                <FolderOpen size={15} />
+                打开目录
+              </button>
+              <a
+                className="btn"
+                href={api + path + "file/manifest"}
+                target="_blank"
+                rel="noreferrer"
+              >
+                清单
+              </a>
+              {g.protocol === "array" && g.state === "complete" && (
+                <a
+                  className="btn"
+                  href={api + path + "file/alignment"}
+                  download="alignment.csv"
+                >
+                  逐帧对齐表
+                </a>
+              )}
+            </div>
+            {Object.entries(g.errors).map(([k, v]) => (
+              <p className="cv-err" key={k}>
+                {k} · {v}
+              </p>
+            ))}
+            {g.mode === "V" && g.state === "complete" && (
+              <div className="cv-bar">
+                <label>
+                  每隔
+                  <input
+                    className="cv-num"
+                    type="number"
+                    min={1}
+                    value={step}
+                    onChange={(e) => S(+e.target.value)}
+                  />
+                  帧导出一组
+                </label>
+                <button
+                  className="btn"
+                  disabled={disabled || step < 1}
+                  onClick={() => run(path + "export", { step })}
+                >
+                  导出多视角 PNG
+                </button>
+              </div>
+            )}
+            <details>
+              <summary>逐机素材 · {g.files.length}</summary>
+              <div className="cv-gallery">
+                {g.cameras.map((id) =>
+                  g.files.includes(id) ? (
+                    <a
+                      key={id}
+                      href={api + path + "file/" + id}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {g.mode === "R" ? (
+                        <span>下载 DNG · </span>
+                      ) : g.mode !== "V" ? (
+                        <img
+                          loading="lazy"
+                          src={api + path + "file/" + id}
+                          alt={id}
+                        />
+                      ) : (
+                        <Video size={16} />
+                      )}
+                      {g.aliases?.[id] || id}
+                    </a>
+                  ) : (
+                    <span key={id}>{id} · 尚无成品</span>
+                  ),
+                )}
+              </div>
+            </details>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+export default function CV610Console() {
+  const standalone = new URLSearchParams(location.search).has("standalone");
+  const [groupDraft, setGroupDraft] = useState({
+    us: "10000",
+    iso: "400",
+    au: false,
+    ai: false,
+  });
+  const [page, P] = useState("devices"),
+    [s, S] = useState<State | null>(null),
+    [cfg, C] = useState<Settings | null>(null),
+    [scope, setScope] = useState("");
+  const [selected, Sel] = useState<string[]>([]),
+    [view, V] = useState<string[]>([]),
+    [err, E] = useState(""),
+    [busy, B] = useState(false),
+    [lost, L] = useState(false);
+  const host = useRef<HTMLDivElement>(null),
+    pending = useRef(false),
+    revision = useRef(0),
+    init = useRef(false);
+  useProductionMotion(host, page);
+  const owner = useRef(crypto.randomUUID()),
+    mine = useRef(false);
+  const [pulse, setPulse] = useState(true);
+  const [kind, setKind] = useState<"photo" | "video">("photo");
+  useEffect(() => {
+    if (!s?.locating || !mine.current) return;
+    const token = owner.current;
+    const keep = window.setInterval(() => {
+      request("locate", { action: "keep", owner: token }).catch(() => {});
+    }, 1800);
+    const leave = () => {
+      void fetch(api + "locate", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Action-Console": "1",
+        },
+        body: JSON.stringify({ action: "stop", owner: token }),
+      }).catch(() => {});
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      clearInterval(keep);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [s?.locating?.id]);
+  const update = useCallback((v: State) => {
+    S(v);
+    L(false);
+    if (!init.current) {
+      init.current = true;
+      C(v.settings);
+
+      if (!["off", "idle"].includes(v.phase)) {
+        P("capture");
+      }
+    }
+  }, []);
+  useEffect(() => {
+    let alive = true,
+      t = 0;
+    async function tick() {
+      const rev = revision.current;
+      try {
+        const v = await request("state");
+        if (alive && rev === revision.current && !pending.current) update(v);
+      } catch {
+        if (alive) L(true);
+      } finally {
+        if (alive) t = window.setTimeout(tick, 850);
+      }
+    }
+    tick();
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [update]);
+  const config = () => ({ ...cfg!, beacon: false });
+  async function run(path: string, body?: unknown, save = false) {
+    if (pending.current) return;
+    pending.current = true;
+    revision.current++;
+    B(true);
+    E("");
+    try {
+      if (save) {
+        const v = await request("settings", config());
+        update(v);
+        C(v.settings);
+      }
+      if (path !== "settings") {
+        const v = await request(path, body === undefined ? null : body);
+        update(v);
+      }
+      if (path === "discover") {
+        V([]);
+        Sel([]);
+      }
+      if (path === "array/listen") {
+        setScope("");
+        Sel([]);
+      }
+    } catch (e: any) {
+      E(e.message);
+    } finally {
+      pending.current = false;
+      revision.current++;
+      B(false);
+    }
+  }
+  if (!s || !cfg)
+    return (
+      <div className="cv-loading">
+        {lost ? "无法连接本机服务，请检查启动窗口。" : "正在载入阵列控制台…"}
+      </div>
+    );
+  const locked = !!s.locating || !!s.task || !["off", "idle"].includes(s.phase),
+    disabled = busy || locked || lost;
+  const rows = s.peers,
+    ids = rows
+      .filter((x) => selected.includes(x.id) && !x.busy)
+      .map((x) => x.id);
+  const hot = [...s.peers, ...s.devices].filter(
+    (d, i, all) =>
+      all.findIndex((a) => a.id === d.id) === i &&
+      d.temperature &&
+      d.temperature.state !== "normal",
+  );
+  const tempLabel = (d: Device) => {
+    if (s.locating) return "查找期间暂停读温";
+    const t = d.temperature;
+    if (!t)
+      return d.protected ? "等待主控温度 · 请检查 UDP 9861" : "暂无主控温度";
+    const status = {
+      normal: "正常",
+      warning: "高温预警",
+      cooling: "保护中，等待降温",
+      fault: "测温异常",
+    }[t.state];
+    return (
+      "主控 " +
+      (t.c === null ? "未读到" : t.c.toFixed(1) + " °C") +
+      " · " +
+      status
+    );
+  };
+  const supports = (k: Profile) =>
+    ids.every((id) => rows.find((x) => x.id === id)?.profiles?.includes(k));
+  const can = ids.length > 0 && !disabled,
+    armed = s.peers.filter((p) => p.active).length;
+  const patch = (v: Partial<Settings>) => C({ ...cfg, ...v });
+
+  const title = pages.find((x) => x[0] === page)![1];
+  const phaseText =
+    s.phase === "idle" && rows.length ? "已连接 · 待拍摄" : phases[s.phase];
+  const action = (op: string) => run("array/" + op);
+  const video = s.armed_mode ? s.armed_mode === "V" : kind === "video";
+  const exposure =
+    rows.length && !s.locating ? (
+      <Exposure
+        groupDraft={groupDraft}
+        setGroupDraft={setGroupDraft}
+        rows={rows}
+        scope={scope}
+        pick={setScope}
+        names={cfg.aliases}
+        ids={ids}
+        fast={video && cfg.profile.endsWith("60")}
+        disabled={
+          busy || lost || !!s.task || !["idle", "ready"].includes(s.phase)
+        }
+        send={(body) => run("exposure", body)}
+      />
+    ) : null;
+  const monitor = s.locating ? null : (
+    <>
+      <div className="cv-bar">
+        <button
+          className="btn"
+          disabled={!ids.length}
+          onClick={() => V([...ids])}
+        >
+          <Eye size={15} />
+          实时查看选中机位 · {ids.length}
+        </button>
+        {view.length > 0 && (
+          <button className="btn" onClick={() => V([])}>
+            停止监看
+          </button>
+        )}
+      </div>
+      {view.length > 0 && (
+        <Monitor
+          key={view.join(",")}
+          stream={view.every((id) => rows.some((r) => r.id === id && r.native))}
+          ids={view}
+          names={cfg.aliases}
+          active={s.peers.filter((p) => p.active).map((p) => p.id)}
+          close={() => V([])}
+        />
+      )}
+    </>
+  );
+  const selection = (
+    <section className="panel">
+      <div className="cv-bar">
+        <h2>选择机位</h2>
+
+        <button
+          className="btn"
+          disabled={disabled || !rows.length}
+          onClick={() =>
+            Sel(
+              ids.length === rows.filter((x) => !x.busy).length
+                ? []
+                : rows.filter((x) => !x.busy).map((x) => x.id),
+            )
+          }
+        >
+          {ids.length && ids.length === rows.filter((x) => !x.busy).length
+            ? "取消全选"
+            : "全选可用"}
+        </button>
+      </div>
+      {!rows.length && <p className="cv-hint">请启动接收并等待机位连接。</p>}
+      {rows.length > 0 && (
+        <p className="cv-hint">
+          主控结温由相机本地监测。相机在 80 °C 预警，90 °C 停拍并暂停取景，降至
+          75 °C 或以下持续 30 秒后恢复取景。录像需手动重新开始。
+        </p>
+      )}
+      <div className="cv-devices">
+        {rows.map((d) => (
+          <div
+            key={d.id}
+            className={
+              "device-option cv-device " +
+              (ids.includes(d.id) || d.active ? "selected" : "")
+            }
+          >
+            <label>
+              <input
+                type="checkbox"
+                disabled={disabled || d.busy}
+                checked={ids.includes(d.id) || !!d.active}
+                onChange={(e) =>
+                  Sel(
+                    e.target.checked
+                      ? [...selected, d.id]
+                      : selected.filter((x) => x !== d.id),
+                  )
+                }
+              />
+              <span>
+                <strong>{cfg.aliases[d.id] || d.id}</strong>
+                <small>
+                  {d.ip} · {d.firmware || "ArrayCapture"}
+                  {d.busy ? " · 忙碌" : ""}
+                </small>
+                <small
+                  className={
+                    "cv-heat " + (s.locating ? "" : d.temperature?.state || "")
+                  }
+                >
+                  {tempLabel(d)}
+                </small>
+                {!s.locating && d.temperature?.peak != null && (
+                  <small>本次启动最高 {d.temperature.peak.toFixed(1)} °C</small>
+                )}
+                {d.exposure?.sleeping ? (
+                  <small>待机 · 成像已关闭</small>
+                ) : (
+                  d.exposure && (
+                    <small>
+                      实测 {d.exposure.actual_us} µs · ISO{" "}
+                      {d.exposure.actual_iso}
+                    </small>
+                  )
+                )}
+              </span>
+            </label>
+            <button
+              className="btn"
+              disabled={!d.native || !d.exposure || !!s.locating}
+              onClick={() => {
+                setScope(d.id);
+                requestAnimationFrame(() =>
+                  document
+                    .getElementById("cv-exposure")
+                    ?.scrollIntoView({ block: "center" }),
+                );
+              }}
+            >
+              单机微调
+            </button>
+            {page === "devices" && (
+              <>
+                <input
+                  aria-label={d.id + " 机位名称"}
+                  disabled={disabled}
+                  placeholder={d.id + " 的机位名"}
+                  value={cfg.aliases[d.id] || ""}
+                  onChange={(e) =>
+                    patch({
+                      aliases: { ...cfg.aliases, [d.id]: e.target.value },
+                    })
+                  }
+                />
+                <button
+                  className="btn"
+                  disabled={disabled}
+                  onClick={() => {
+                    mine.current = true;
+                    run("locate", {
+                      action: "start",
+                      id: d.id,
+                      owner: owner.current,
+                      pulse,
+                    });
+                  }}
+                >
+                  查找
+                </button>
+                <button
+                  disabled={!!s.locating}
+                  className="btn"
+                  onClick={() =>
+                    V(view.length === 1 && view[0] === d.id ? [] : [d.id])
+                  }
+                >
+                  <Eye size={14} />
+                  {view.length === 1 && view[0] === d.id ? "关闭监看" : "预览"}
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      {rows.length > 0 && page === "devices" && (
+        <div className="cv-bar">
+          <button
+            className="btn"
+            disabled={disabled}
+            onClick={() => run("settings", undefined, true)}
+          >
+            保存机位名称
+          </button>
+          <label>
+            <input
+              type="checkbox"
+              checked={pulse}
+              disabled={disabled}
+              onChange={(e) => setPulse(e.target.checked)}
+            />
+            双闪查找（新版机位连闪两次，停一秒。取消勾选可持续收发）
+          </label>
+          <button
+            className="btn primary"
+            onClick={() => {
+              P("capture");
+            }}
+          >
+            进入同步采集
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+  return (
+    <div ref={host} className="shell production cv-shell">
+      <aside>
+        <a
+          className="brand"
+          href={standalone ? "?cv610=1&standalone=1" : "?cv610=1"}
+        >
+          <span className="brand-icon">
+            <Camera />
+          </span>
+          <div>
+            ACTION<span>CAPTURE CONSOLE</span>
+          </div>
+        </a>
+        <div className="workspace">CV610 相机阵列</div>
+        <nav>
+          {pages.map(([key, name, Icon]) => (
+            <button
+              key={key}
+              className={page === key ? "active" : ""}
+              onClick={() => {
+                P(key);
+              }}
+            >
+              <Icon size={18} />
+              {name}
+              {page === key && <ChevronRight size={15} />}
+            </button>
+          ))}
+        </nav>
+        <div className="side-bottom">
+          {standalone && (
+            <button
+              className="btn"
+              disabled={
+                disabled || s.phase !== "off" || !!s.legacy_targets.length
+              }
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    "退出本机控制服务？下次可双击启动程序重新打开。",
+                  )
+                )
+                  return;
+                try {
+                  await request("exit", null);
+                  location.replace("about:blank");
+                } catch (e: any) {
+                  E(e.message);
+                }
+              }}
+            >
+              退出本机服务
+            </button>
+          )}
+          {!standalone && (
+            <a className="cv-entry" href="/">
+              <ArrowLeft size={15} />
+              返回 DJI 控制台
+            </a>
+          )}
+          <div className="privacy">
+            <i className={"dot " + (!lost ? "on" : "")} />
+            {lost ? "服务断开" : "本机服务已连接"}
+          </div>
+          <small>
+            Hi3516CV610 · SC835HAI
+            <br />
+            3DGS / 4DGS
+          </small>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <span>Action Console　/　CV610 阵列</span>
+          <span className="cv-tag">
+            <Radio size={14} />
+            {phaseText}
+          </span>
+        </header>
+        <div className="content">
+          <div className="title-row">
+            <div>
+              <span className="overline">ARRAY CAPTURE</span>
+              <h1>{title}</h1>
+              <p>
+                {page === "devices"
+                  ? "启动接收后选择机位，实时取景、查找设备或统一设置曝光。"
+                  : page === "capture"
+                    ? "选择本轮机位和项目。拍摄结果会自动保存到电脑。"
+                    : "按轮次核对回传结果、时间码和逐机素材。"}
+              </p>
+            </div>
+          </div>
+          <div className="summary-grid">
+            {[
+              ["已连接", s.peers.length + " 台"],
+              ["温度预警", hot.length + " 台"],
+              ["本轮机位", (armed || ids.length) + " 台"],
+              ["拍摄组", s.groups.length + " 组"],
+            ].map(([k, v]) => (
+              <div className="metric" key={k}>
+                <span>{k}</span>
+                <strong>{v}</strong>
+              </div>
+            ))}
+          </div>
+          {lost && (
+            <div className="alert" role="alert">
+              本机服务已断开，正在重新连接。
+            </div>
+          )}
+          {!s.locating && hot.length > 0 && (
+            <div className="alert cv-heat-alert" role="alert">
+              {hot.map((d) => (
+                <div key={d.id}>
+                  {cfg.aliases[d.id] || d.id} · {d.ip} · {tempLabel(d)}
+                </div>
+              ))}
+              <div>请检查通风和散热。保护触发后，确认降温并检查拍摄组。</div>
+            </div>
+          )}
+          {err && (
+            <div className="alert" role="alert">
+              {err}
+              <button onClick={() => E("")}>关闭</button>
+            </div>
+          )}
+          {(s.task || s.message || locked) && (
+            <div className="cv-status" role="status">
+              {s.task || s.message || phaseText}
+              {s.task === "拍照与回传" ? " · 已收 " + s.received + " 张" : ""}
+              {page !== "capture" && locked && !s.locating && (
+                <button className="btn" onClick={() => P("capture")}>
+                  查看采集
+                </button>
+              )}
+            </div>
+          )}
+          {s.locating && (
+            <section className="cv-locate" role="status">
+              <span
+                className={"cv-signal " + (s.locating.on ? "on" : "")}
+              ></span>
+              <div>
+                <strong>
+                  正在查找 {cfg.aliases[s.locating.id] || s.locating.id} ·{" "}
+                  {s.locating.ip}
+                </strong>
+                <div>
+                  {s.locating.pulse ? "双闪节奏" : "持续收发"} · 已收{" "}
+                  {s.locating.frames} 次，共{" "}
+                  {(s.locating.bytes / 1048576).toFixed(2)} MiB
+                </div>
+                <small>
+                  其他机位暂停预览、轮询和新版连接保活。请找重复双闪或持续闪动的活动灯。局域网广播仍可能造成零星闪烁。
+                </small>
+              </div>
+              <button
+                className="btn primary"
+                onClick={() => run("locate", { action: "stop" })}
+              >
+                停止查找
+              </button>
+            </section>
+          )}
+
+          <div className="cv-page" key={page}>
+            {page === "devices" && (
+              <>
+                <section className="panel">
+                  <div className="cv-bar">
+                    <h2>网络连接</h2>
+                    <button
+                      className="btn"
+                      disabled={disabled}
+                      onClick={() => run("settings", undefined, true)}
+                    >
+                      <Check size={14} />
+                      保存设置
+                    </button>
+                  </div>
+                  <label className="cv-field">
+                    电脑相机网卡 IPv4
+                    <input
+                      value={cfg.bind}
+                      disabled={disabled || s.phase !== "off"}
+                      onChange={(e) => patch({ bind: e.target.value })}
+                    />
+                  </label>
+                  <div className="cv-columns">
+                    <p>
+                      ArrayCapture
+                      相机会主动接入。待机时只保留控制和测温。打开预览或预备拍摄即可唤醒，停止监看并结束拍摄后自动待机。
+                    </p>
+                    <div className="cv-bar">
+                      <label>
+                        接收端口
+                        <input
+                          className="cv-num"
+                          type="number"
+                          value={cfg.port}
+                          disabled={disabled || s.phase !== "off"}
+                          onChange={(e) => patch({ port: +e.target.value })}
+                        />
+                      </label>
+                      <button
+                        className="btn"
+                        disabled={disabled}
+                        onClick={() =>
+                          s.phase === "off"
+                            ? run("array/listen", undefined, true)
+                            : action("close")
+                        }
+                      >
+                        <Radio size={15} />
+                        {s.phase === "off" ? "启动接收" : "关闭接收"}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+                {selection}
+                {exposure}
+                {monitor}
+              </>
+            )}
+            {page === "capture" && (
+              <>
+                {selection}
+                {exposure}
+                <section className="panel">
+                  <div className="cv-bar">
+                    <h2>本轮拍摄</h2>
+                    <span className="cv-tag">ArrayCapture · 电脑主时钟</span>
+                  </div>
+                  <div className="cv-fields cv-project">
+                    <label>
+                      项目组名称
+                      <input
+                        value={cfg.project}
+                        disabled={disabled}
+                        onChange={(e) => patch({ project: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      电脑保存目录
+                      <input
+                        value={cfg.folder}
+                        disabled={disabled}
+                        onChange={(e) => patch({ folder: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
+                  <>
+                    <div
+                      className="cv-bar cv-mode"
+                      role="group"
+                      aria-label="拍摄模式"
+                    >
+                      <button
+                        className={"btn " + (!video ? "primary" : "")}
+                        aria-pressed={!video}
+                        disabled={disabled}
+                        onClick={() => setKind("photo")}
+                      >
+                        <Photo size={17} />
+                        照片模式
+                      </button>
+                      <button
+                        className={"btn " + (video ? "primary" : "")}
+                        aria-pressed={video}
+                        disabled={disabled}
+                        onClick={() => setKind("video")}
+                      >
+                        <Video size={17} />
+                        视频模式
+                      </button>
+                    </div>
+                    <p>
+                      预备会唤醒相机并对时。就绪后可微调曝光，再同步触发。等待触发期间保持成像，暂时不用时请取消预备并停止监看。
+                    </p>
+                    <div
+                      key={video ? "video" : "photo"}
+                      className="cv-mode-content"
+                    >
+                      {video ? (
+                        <>
+                          <h3>录像规格</h3>
+                          <div className="cv-bar" aria-label="录像规格">
+                            {(Object.keys(formats) as Profile[]).map((k) => (
+                              <button
+                                key={k}
+                                className={
+                                  "btn " + (cfg.profile === k ? "primary" : "")
+                                }
+                                aria-pressed={cfg.profile === k}
+                                disabled={disabled || !supports(k)}
+                                onClick={() => patch({ profile: k })}
+                              >
+                                {formats[k]}
+                              </button>
+                            ))}
+                          </div>
+                          <p>
+                            {cfg.profile.endsWith("60")
+                              ? "高速模式使用传感器中心裁切，视场缩小。切换模式后需重新标定相机内参。"
+                              : "4K 模式使用完整视场。"}
+                            {!supports(cfg.profile) &&
+                              " 所选机位未全部支持此规格，请切换档位。"}
+                          </p>
+                          <div className="cv-bar">
+                            <label>
+                              单机 Mbps
+                              <input
+                                className="cv-num"
+                                type="number"
+                                min={4}
+                                max={65}
+                                value={cfg.rate}
+                                disabled={disabled}
+                                onChange={(e) =>
+                                  patch({ rate: +e.target.value })
+                                }
+                              />
+                            </label>
+                            {[40, 55, 65].map((rate) => (
+                              <button
+                                key={rate}
+                                className={
+                                  "btn " + (cfg.rate === rate ? "primary" : "")
+                                }
+                                disabled={disabled}
+                                onClick={() => patch({ rate })}
+                              >
+                                {rate} Mbps
+                              </button>
+                            ))}
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={cfg.keep}
+                                disabled={disabled}
+                                onChange={(e) =>
+                                  patch({ keep: e.target.checked })
+                                }
+                              />
+                              归档后保留原始码流
+                            </label>
+                          </div>
+                          <p>
+                            两档 60 fps 均为中心裁切，请在预备后确认构图。
+                            1440p60 用 H.264，其余录像用
+                            H.265。录像实时传到电脑，停止后写入 MOV 的 UTC
+                            时间码轨。当前选择预计每分钟{" "}
+                            {(
+                              (armed || ids.length) *
+                              cfg.rate *
+                              0.0075
+                            ).toFixed(2)}{" "}
+                            GB。净流量 {(armed || ids.length) * cfg.rate}{" "}
+                            Mbps，写入约{" "}
+                            {(((armed || ids.length) * cfg.rate) / 8).toFixed(
+                              1,
+                            )}{" "}
+                            MB/s，封装峰值按两倍空间预留。
+                            {(armed || ids.length) * cfg.rate >= 900 && (
+                              <strong> 当前选择建议使用万兆电脑上联。</strong>
+                            )}
+                          </p>
+                          <div className="cv-bar">
+                            <button
+                              className="btn"
+                              disabled={!can || !supports(cfg.profile)}
+                              onClick={() =>
+                                run("array/arm", { ids, mode: "V" }, true)
+                              }
+                            >
+                              <Video size={16} />
+                              预备录像
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h3>全分辨率照片 · 3840 × 2160</h3>
+                          <p>
+                            传感器 RAW 直接读取 Bayer 数据，保留原始文件并生成
+                            DNG，适合后期。JPEG 和 YUV 由 ISP
+                            处理，单独采集全分辨率照片。三种格式均不从预览或录像截取。
+                          </p>
+                          <div className="cv-bar">
+                            <button
+                              className="btn"
+                              disabled={
+                                !can ||
+                                !ids.every(
+                                  (id) => rows.find((x) => x.id === id)?.raw,
+                                )
+                              }
+                              onClick={() =>
+                                run("array/arm", { ids, mode: "R" }, true)
+                              }
+                            >
+                              <Photo size={15} />
+                              预备传感器 RAW · DNG
+                            </button>
+                            <button
+                              className="btn"
+                              disabled={!can}
+                              onClick={() =>
+                                run("array/arm", { ids, mode: "P" }, true)
+                              }
+                            >
+                              <Photo size={15} />
+                              预备拍照
+                            </button>
+                            <button
+                              className="btn"
+                              disabled={
+                                !can ||
+                                !ids.every(
+                                  (id) => rows.find((x) => x.id === id)?.yuv,
+                                )
+                              }
+                              onClick={() =>
+                                run("array/arm", { ids, mode: "L" }, true)
+                              }
+                            >
+                              <Photo size={15} />
+                              预备原帧 · YUV + PNG
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="cv-bar">
+                      <button
+                        className="btn primary"
+                        disabled={busy || !!s.task || s.phase !== "ready"}
+                        onClick={() => action("go")}
+                      >
+                        <Play size={16} />
+                        {s.armed_mode === "V"
+                          ? "同步开始录像"
+                          : s.armed_mode === "R"
+                            ? "同步拍摄 RAW"
+                            : s.armed_mode === "L"
+                              ? "同步采集原帧"
+                              : "同步触发"}
+                      </button>
+                      {s.phase === "ready" && (
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => action("cancel")}
+                        >
+                          取消预备
+                        </button>
+                      )}
+                      {video && (
+                        <button
+                          className="btn record"
+                          disabled={busy || s.phase !== "recording"}
+                          onClick={() => action("stop")}
+                        >
+                          <Square size={14} />
+                          停止并归档
+                        </button>
+                      )}
+                    </div>
+                    <p>
+                      就绪表示取帧和网络对时准备完成。实际曝光同步仍需光学验证。采集期间请保持本机服务运行。
+                    </p>
+                  </>
+                </section>
+                {monitor}
+                {s.groups.length > 0 && (
+                  <button className="btn" onClick={() => P("groups")}>
+                    查看拍摄组
+                    <ChevronRight size={15} />
+                  </button>
+                )}
+              </>
+            )}
+            {page === "groups" && (
+              <Groups groups={s.groups} run={run} disabled={disabled} />
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

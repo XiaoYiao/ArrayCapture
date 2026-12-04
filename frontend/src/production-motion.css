@@ -1,0 +1,23 @@
+.production{--motion-ease:cubic-bezier(.22,1,.36,1);--motion-spring:cubic-bezier(.2,.9,.25,1.08)}
+.production :is(.btn,.text-button,.icon-btn,.preset-eye,.preset-select,.group-title){transition:background-color 220ms,border-color 220ms,box-shadow 220ms,color 160ms,scale 130ms var(--motion-ease)}
+.production :is(.btn,.text-button,.icon-btn,.preset-eye,.preset-select):active:not(:disabled){scale:.96}
+.production :is(button,input,select):focus-visible{outline-offset:3px}
+.production input[type=checkbox]{transition:scale 150ms var(--motion-spring),accent-color 200ms}.production input[type=checkbox]:active{scale:.88}
+.production :is(.device-option,.gimbal-preset-row,.log-category){transition:background-color 240ms,border-color 240ms,box-shadow 240ms}
+.production :is(.progress i,.batch-progress i){transition:width 280ms var(--motion-ease)}
+.production :is(.gimbal-point,.gimbal-preset-row,.local-item){transform-origin:center}
+.production .motion-selection-bar{position:relative;isolation:isolate}
+.production .motion-selection-bar:before{content:'';position:absolute;pointer-events:none;z-index:-1;left:0;top:0;width:var(--selection-width,0);height:var(--selection-height,0);border-radius:10px;background:#b5d99b;transform:translate(var(--selection-x,0),var(--selection-y,0));transition:transform 380ms var(--motion-spring),width 320ms var(--motion-ease),height 320ms var(--motion-ease)}
+.production .motion-selection-bar>button:is(.active,.primary,.selected,[aria-selected=true]){background:transparent;border-color:transparent;color:#19311f;transition:color 220ms}
+.production .motion-selection-bar>button{position:relative}
+.production details>summary{cursor:pointer}.production details>summary::marker{color:#9bbeaa}
+.production .motion-exit-snapshot{user-select:none!important;animation:none!important;transition:none!important;overflow:hidden!important}
+.production .sidebar-log-popup{animation:none}
+.production .sidebar-log-content,.production .monitor-modal-inner{transform-origin:50% 15%}
+@media(prefers-reduced-motion:reduce){.production *,.production *:before,.production *:after{animation-duration:0s!important;transition-duration:0s!important;scroll-behavior:auto!important}}
+.production details>summary{list-style:none}.production details>summary::-webkit-details-marker{display:none}
+.production details>summary:before{content:'›';display:inline-block;font-size:1.2em;line-height:1;margin-right:7px;transform-origin:center;transition:transform 320ms var(--motion-spring);color:#a8c9b5}
+.production details[open]>summary:before{transform:rotate(90deg)}
+/* The indicator is positioned inside its own strip, even in compact gimbal tabs. */
+.production :is(nav,.parameter-tabs,.group-tabs,.log-tabs,.wireless-filter-tabs).motion-selection-bar{position:relative}
+.production .motion-exit-snapshot *{animation:none!important;transition:none!important}

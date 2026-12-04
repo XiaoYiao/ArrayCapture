@@ -1,0 +1,118 @@
+.cv-shell .ae-panel {
+  scroll-margin-top: 80px;
+}
+.ae-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ae-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ae-panel select,
+.ae-step label {
+  background: #112019;
+  color: #ebf5e8;
+  border: 1px solid #435b4b;
+  border-radius: 9px;
+  padding: 9px;
+  max-width: 100%;
+  min-width: 0;
+}
+.ae-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+.ae-field {
+  background: #16251d;
+  padding: 15px;
+  border-radius: 13px;
+  border: 1px solid #384e40;
+}
+.ae-head,
+.ae-controls,
+.ae-step,
+.ae-step label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ae-head {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.ae-controls {
+  margin: 13px 0;
+  flex-wrap: wrap;
+}
+.ae-controls select {
+  flex: 1;
+  min-width: 105px;
+}
+.ae-step {
+  flex: 2;
+  min-width: 203px;
+}
+.cv-shell .ae-step input {
+  width: 100%;
+  min-width: 58px;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ae-panel small,
+.ae-step label,
+.ae-list {
+  font-size: 12px;
+  color: #bed0c2;
+}
+.ae-list {
+  display: grid;
+  gap: 7px;
+  max-height: 215px;
+  overflow: auto;
+}
+.ae-list > div {
+  display: flex;
+  gap: 8px 24px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  border-top: 1px solid #36483d;
+  font-variant-numeric: tabular-nums;
+}
+.ae-list strong {
+  color: #eaffd7;
+}
+.cv-shell .ae-warn {
+  color: #ffcb83;
+}
+.ae-panel button,
+.ae-panel select {
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    transform 0.16s var(--motion-ease);
+}
+.ae-panel button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.ae-body {
+  animation: cv-enter 0.22s var(--motion-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ae-body {
+    animation: none;
+  }
+  .ae-panel button,
+  .ae-panel select {
+    transition: none;
+  }
+}
