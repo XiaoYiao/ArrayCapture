@@ -54,7 +54,7 @@ static void maintain(void){
 }
 static int serve(int fd,const char *id){
     char buf[180],mode,profile[24];unsigned rate;
-    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 4k20 4k25 1440p60 1080p60\n",id);
+    snprintf(buf,sizeof buf,"HELLO %s YUV420 AC3 AVC1440 THERM1 NATIVE5 SLEEP6 RAW10 DDR7 STORE7 MAX80 4k20 4k25 1440p60 1080p60\n",id);
     if(tx(fd,buf,strlen(buf)))return -1;
     unsigned resume=0;
     while(!quit){
@@ -78,11 +78,13 @@ static int serve(int fd,const char *id){
     }
     if(quit)return -1;
     if(sscanf(buf,"ARM %c %u %23s",&mode,&rate,profile)!=3||
-       (mode!='P'&&mode!='V'&&mode!='L'&&mode!='R')||rate<4000||rate>65000)return -1;
+       (mode!='P'&&mode!='V'&&mode!='L'&&mode!='R')||rate<4000||rate>80000)return -1;
     if(strcmp(profile,"4k20")&&strcmp(profile,"4k25")&&(mode!='V'||(strcmp(profile,"1440p60")&&strcmp(profile,"1080p60"))))return -1;
     if(!permitted())return -1;
     stop_view();
     if(!permitted())return -1;
+    buffered=mode=='V'&&strstr(buf," DDR7")!=NULL;
+    deferred=buffered&&strstr(buf," STORE7")!=NULL;
     shot_kind=mode=='R'?3:mode=='L'?2:mode=='P';bitrate=rate;
     pid_t child=launch(fd,profile);if(child<=0)return -1;
     int status=0;unsigned hot=0;

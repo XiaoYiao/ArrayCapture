@@ -388,6 +388,8 @@ def audit(folder, meta):
     n = 0
     bad = 0
     invalid = set()
+    held = {c: 0 for c in cams}
+    oldest = {c: 0 for c in cams}
     first_delays = []
     previous = {}
     with ExitStack() as stack:
@@ -421,6 +423,11 @@ def audit(folder, meta):
                     invalid.add(c)
                     issues.append(c + " missing")
                     continue
+                age = int(r.get("holdover_ms") or 0)
+                if age:
+                    held[c] += 1
+                    oldest[c] = max(oldest[c], age)
+                    issues.append(c + " clock_holdover")
                 t = int(r["utc_us"])
                 e = (int(r["rtt_us"]) + 1) // 2
                 if i == 0:
@@ -462,6 +469,8 @@ def audit(folder, meta):
     if n != expected:
         invalid.update(cams)
     return dict(
+        holdover_frames=held,
+        max_holdover_ms=oldest,
         expected_frames=expected,
         rows=n,
         flagged_rows=bad + max(0, expected - n),
@@ -591,6 +600,12 @@ class Peer:
         self.native = "NATIVE5" in hello[1:]
         self.standby = "SLEEP6" in hello[1:]
         self.raw = "RAW10" in hello[1:]
+        self.ddr = "DDR7" in hello[1:]
+        self.max_rate = 80 if "MAX80" in hello[1:] else 65
+        self.capacity = 0
+        self.store = "STORE7" in hello[1:]
+        self.used = 0
+        self.on_fill = None
         self.avc1440 = "AVC1440" in hello[1:]
         self.profiles = (
             [k for k in PROFILES if k in hello[1:]] if self.modern else ["4k20"]
@@ -620,6 +635,9 @@ class Peer:
         n = 0
         last = -1
         raw_meta = {}
+        buffered = mode == "V" and self.ddr
+        if buffered:
+            self.s.settimeout(45)
         src = (
             folder
             / "spool"
@@ -646,10 +664,22 @@ class Peer:
                     "nominal_tc",
                     "offset_bytes",
                     "bytes",
+                    "holdover_ms",
                 ]
             )
             while True:
                 a = self.line()
+                if buffered and a[0] == "FILL":
+                    check(
+                        meta.get("transfer") == "store" and n == 0 and len(a) == 2,
+                        "暂存状态异常",
+                    )
+                    used = int(a[1])
+                    check(self.used <= used <= self.capacity, "暂存计数异常")
+                    self.used = used
+                    if self.on_fill:
+                        self.on_fill(self, meta)
+                    continue
                 if mode == "R" and n == 0 and a[0] == "RAWMETA":
                     check(len(a) == 16, "RAW 元数据异常")
                     us, iso, r, g, b, light, *matrix = map(int, a[1:])
@@ -661,9 +691,31 @@ class Peer:
                         matrix=matrix,
                     )
                     a = self.line()
+                if buffered and a[0] == "ERROR" and len(a) == 3:
+                    meta["buffer_peak_bytes"][self.id] = int(a[2])
+                    raise ValueError(
+                        {
+                            "buffer_full": "相机 DDR 缓冲已满",
+                            "clock_expired": "对时失效超过容许时间",
+                        }.get(a[1], "相机采集中断")
+                        + " ("
+                        + a[1]
+                        + ")"
+                    )
                 if a[0] == "DONE":
+                    if buffered:
+                        check(
+                            len(a) == 3 and 0 <= int(a[2]) <= self.capacity,
+                            "缓冲统计异常",
+                        )
+                        meta["buffer_peak_bytes"][self.id] = int(a.pop())
                     check(len(a) == 2 and n == int(a[1]) and n > 0, "结束帧数不符")
                     break
+                age = 0
+                if buffered:
+                    check(len(a) == 7, "缺少时间状态")
+                    age = int(a.pop())
+                    check(0 <= age <= 12001, "时间状态异常")
                 check(
                     a[0] == "FRAME" and len(a) == (8 if mode in ("L", "R") else 6),
                     "相机采集失败",
@@ -733,6 +785,7 @@ class Peer:
                         tc(start + frame_us(n, meta["fps"]), meta["fps"]),
                         f.tell(),
                         size,
+                        age,
                     ]
                 )
                 f.write(b)
@@ -842,14 +895,22 @@ class Master:
             return self.phase, sorted(self.waiting), sorted(self.active), self.error
 
     def arm(
-        self, root, project, cameras, mode, rate=40000, keep_raw=False, profile="4k20"
+        self,
+        root,
+        project,
+        cameras,
+        mode,
+        rate=40000,
+        keep_raw=False,
+        profile="4k20",
+        transfer="stream",
     ):
         project = component(project)
         cams = sorted(cid(c) for c in cameras)
         check(
             1 <= len(cams) <= 64 and len(set(cams)) == len(cams), "相机数或编号不正确"
         )
-        check(mode in ("P", "V", "L", "R") and 4000 <= rate <= 65000, "模式或码率错误")
+        check(mode in ("P", "V", "L", "R") and 4000 <= rate <= 80000, "模式或码率错误")
         tool("ffmpeg")
         tool("ffprobe")
         root = Path(root).resolve()
@@ -860,6 +921,19 @@ class Master:
                 self.phase == "idle" and all(c in self.waiting for c in cams),
                 "设备未全部连接或正在采集",
             )
+            check(transfer in ("stream", "store"), "录像传输方式无效")
+            if mode == "V":
+                check(
+                    all(rate <= self.waiting[c].max_rate * 1000 for c in cams),
+                    "部分机位不支持该码率",
+                )
+            else:
+                rate = min(rate, 65000)
+            if mode == "V" and transfer == "store":
+                check(
+                    all(self.waiting[c].store and self.waiting[c].ddr for c in cams),
+                    "暂存模式需要全部机位支持 DDR 暂存",
+                )
             if mode == "R":
                 check(all(self.waiting[c].raw for c in cams), "机位不支持传感器 RAW")
                 check(
@@ -908,6 +982,9 @@ class Master:
                 height=height,
                 center_crop=profile in ("1440p60", "1080p60"),
                 kbps=rate if mode == "V" else None,
+                transfer=transfer if mode == "V" else None,
+                buffer_bytes={},
+                buffer_peak_bytes={},
                 photo_source={
                     "R": "vi_sensor_bayer10",
                     "P": "isp_full_resolution_single_jpeg",
@@ -923,9 +1000,28 @@ class Master:
             peers = list(self.active.values())
         try:
             for p in peers:
-                p.send(f"ARM {mode} {rate}" + (f" {profile}" if p.modern else ""))
+                p.send(
+                    f"ARM {mode} {rate}"
+                    + (f" {profile}" if p.modern else "")
+                    + (" DDR7" if mode == "V" and p.ddr else "")
+                    + (" STORE7" if mode == "V" and transfer == "store" else "")
+                )
             with ThreadPoolExecutor(max_workers=len(peers)) as pool:
                 answers = list(pool.map(lambda p: p.line("READY"), peers))
+                for p, a in zip(peers, answers):
+                    if mode == "V" and p.ddr:
+                        check(
+                            len(a) == 2 and 0 < int(a[1]) <= 448 * 1024**2,
+                            "相机未确认 DDR 缓冲",
+                        )
+                        p.capacity = int(a[1])
+                        if transfer == "store":
+                            check(
+                                p.capacity >= 32 * 1024**2,
+                                "可用 DDR 不足 32 MiB，请取消后选择实时拉流",
+                            )
+                            p.on_fill = self.monitor_fill
+                        self.meta["buffer_bytes"][p.id] = p.capacity
                 self.meta["ready_pts_us"] = {
                     p.id: int(a[0]) for p, a in zip(peers, answers) if p.modern and a
                 }
@@ -983,6 +1079,15 @@ class Master:
             ).start()
             return folder
 
+    def monitor_fill(self, peer, meta):
+        with self.lock:
+            if self.phase != "recording" or self.meta is not meta:
+                return
+            if peer.used * 100 >= peer.capacity * 85:
+                meta["capacity_stop"] = peer.id
+                self.error = peer.id + " 暂存达到 85%，已请求整组停录并上传"
+                self.stop()
+
     def stop(self):
         with self.lock:
             check(self.phase == "recording", "没有正在录制的项目")
@@ -1021,6 +1126,8 @@ class Master:
             self.reset(
                 m["errors"].get("thermal", "") + "，已停止整组，请核对拍摄组"
                 if "thermal" in m["errors"]
+                else m["capacity_stop"] + " 暂存达到 85%，整组已停止并归档"
+                if m.get("capacity_stop") and m["state"] == "complete"
                 else ""
                 if m["state"] == "complete"
                 else "需检查 manifest.json 和 alignment.csv"

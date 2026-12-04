@@ -148,47 +148,8 @@ static int prepare(int photo,unsigned rate){
     CHECK(ss_mpi_venc_start_chn(ENC,&start));receiving=1;
     return 0;
 }
-/* Keep socket backpressure off the encoder for short network bursts.
- * Bound the queue on the 64 MiB Linux partition. Overflow fails the take. */
-struct packet {struct packet *next;size_t n;unsigned char data[];};
-static struct {
-    pthread_mutex_t lock;
-    pthread_cond_t wake;
-    struct packet *head,*tail;
-    size_t bytes;
-    int done,failed,fd;
-    pthread_t thread;
-} q={.lock=PTHREAD_MUTEX_INITIALIZER,.wake=PTHREAD_COND_INITIALIZER};
-static void *sender(void *unused){
-    (void)unused;pthread_mutex_lock(&q.lock);
-    for(;;){
-        while(!q.head&&!q.done)pthread_cond_wait(&q.wake,&q.lock);
-        if(!q.head)break;
-        struct packet *p=q.head;q.head=p->next;if(!q.head)q.tail=NULL;
-        int skip=q.failed;
-        pthread_mutex_unlock(&q.lock);
-        int rc=skip?-1:tx(q.fd,p->data,p->n);
-        pthread_mutex_lock(&q.lock);
-        if(rc)q.failed=1;
-        q.bytes-=p->n;free(p);
-    }
-    pthread_mutex_unlock(&q.lock);return NULL;
-}
-static int enqueue(const char *hdr,size_t hn,const ot_venc_stream *s,size_t len){
-    pthread_mutex_lock(&q.lock);
-    if(q.failed||q.bytes+hn+len>10*1024*1024){fprintf(stderr,"queue failed=%d pending=%zu frame=%zu\n",q.failed,q.bytes,len);pthread_mutex_unlock(&q.lock);return -1;}
-    struct packet *p=malloc(sizeof(*p)+hn+len);
-    if(!p){perror("allocate packet");pthread_mutex_unlock(&q.lock);return -1;}
-    p->next=NULL;p->n=hn+len;memcpy(p->data,hdr,hn);
-    for(unsigned i=0;i<s->pack_cnt;i++){
-        ot_venc_pack *v=&s->pack[i];size_t n=v->len-v->offset;
-        memcpy(p->data+hn,v->addr+v->offset,n);hn+=n;
-    }
-    if(q.tail)q.tail->next=p;else q.head=p;
-    q.tail=p;q.bytes+=p->n;pthread_cond_signal(&q.wake);
-    pthread_mutex_unlock(&q.lock);return 0;
-}
-static int output(int fd,i64 local,i64 stamp,i64 rtt,unsigned seq,int photo){
+#include "video_buffer.inc"
+static int output(int fd,i64 local,i64 stamp,i64 rtt,unsigned seq,int photo,unsigned held_ms){
     int vfd=ss_mpi_venc_get_fd(ENC);if(vfd<0)return -1;
     struct pollfd p={vfd,POLLIN,0};if(poll(&p,1,1500)<=0){fprintf(stderr,"encoder timeout\n");return -1;}
     ot_venc_chn_status st={0};CHECK(ss_mpi_venc_query_status(ENC,&st));
@@ -203,6 +164,7 @@ static int output(int fd,i64 local,i64 stamp,i64 rtt,unsigned seq,int photo){
     if(pk[0].pts!=(td_u64)local){fprintf(stderr,"encoder timestamp mismatch %lld vs %lld\n",(i64)pk[0].pts,local);goto done;}
     if(!len||len>16*1024*1024)goto done;
     char header[160];int n=snprintf(header,sizeof header,"FRAME %u %lld %lld %lld %zu\n",seq,local,stamp,rtt,len);
+    if(!photo&&buffered)n=snprintf(header,sizeof header,"FRAME %u %lld %lld %lld %zu %u\n",seq,local,stamp,rtt,len,held_ms);
     if(!photo){rc=enqueue(header,n,&stream,len);goto done;}
     if(tx(fd,header,n))goto done;
     for(unsigned i=0;i<stream.pack_cnt;i++)
@@ -242,16 +204,16 @@ static int uncompressed(int fd,const ot_video_frame *f,i64 stamp,i64 rtt){
 }
 /* Feed VPSS, drain VENC and transmit independently. Validate the encoder PTS
  * against each queued input to catch any silent drops. */
-struct ticket {i64 local,stamp,rtt;unsigned seq;};
+struct ticket {i64 local,stamp,rtt;unsigned seq,held_ms;};
 static struct {
     pthread_mutex_t lock;pthread_cond_t wake;
     struct ticket ring[32];unsigned head,tail;int done,failed,fd;
     pthread_t thread;
 } enc={.lock=PTHREAD_MUTEX_INITIALIZER,.wake=PTHREAD_COND_INITIALIZER};
-static int submit(i64 local,i64 stamp,i64 rtt,unsigned seq){
+static int submit(i64 local,i64 stamp,i64 rtt,unsigned seq,unsigned held_ms){
     pthread_mutex_lock(&enc.lock);
     if(enc.failed||enc.tail-enc.head>=32){pthread_mutex_unlock(&enc.lock);return -1;}
-    enc.ring[enc.tail++%32]=(struct ticket){local,stamp,rtt,seq};
+    enc.ring[enc.tail++%32]=(struct ticket){local,stamp,rtt,seq,held_ms};
     pthread_cond_signal(&enc.wake);pthread_mutex_unlock(&enc.lock);return 0;
 }
 static void *drain(void *unused){
@@ -261,7 +223,7 @@ static void *drain(void *unused){
         while(!enc.done && enc.head==enc.tail)pthread_cond_wait(&enc.wake,&enc.lock);
         if(enc.head==enc.tail){pthread_mutex_unlock(&enc.lock);return NULL;}
         struct ticket t=enc.ring[enc.head++%32];pthread_mutex_unlock(&enc.lock);
-        if(output(enc.fd,t.local,t.stamp,t.rtt,t.seq,0)){
+        if(output(enc.fd,t.local,t.stamp,t.rtt,t.seq,0,t.held_ms)){
             fprintf(stderr,"encoder drain failed frame %u\n",t.seq);
             pthread_mutex_lock(&enc.lock);enc.failed=1;pthread_mutex_unlock(&enc.lock);return NULL;
         }
@@ -294,7 +256,7 @@ static int release_input(int photo,ot_video_frame_info *f){
 }
 static int acquire(int fd,int photo){
     unsigned tripped=0;
-    char buf[160];struct clock_sample cs;
+    char buf[160];struct clock_sample cs,last_sync={0};
     unsigned warm=0,seq=0;int ready=0;i64 start=0,end=0,last=0;
     while(!quit){
         if(blocked()){
@@ -317,6 +279,14 @@ static int acquire(int fd,int photo){
         }
         if(invalid){release_input(photo,&f);return -1;}
         i64 local=f.video_frame.pts;int good=clock_now(&cs)==0;
+        unsigned held_ms=0;
+        if(good)last_sync=cs;
+        else if(buffered&&!photo&&seq&&last_sync.at){
+            i64 age=pts()-last_sync.at;
+            if(age>=0&&age<=12000000){
+                cs=last_sync;good=1;held_ms=(unsigned)(age/1000)+1;
+            }else failure="clock_expired";
+        }
         i64 stamp=good?local+cs.offset:0;
         int finish=end&&stamp>=end-(500000/selected->fps);
         int use=start&&good&&stamp>=start-(500000/selected->fps)&&!finish;
@@ -329,11 +299,17 @@ static int acquire(int fd,int photo){
             return -1;
         }
         last=local;
-        if(!ready&&good&&++warm>=selected->fps){int n=snprintf(buf,sizeof buf,"READY %lld\n",stamp);if(tx(fd,buf,n))return -1;ready=1;}
+        if(!ready&&good&&++warm>=selected->fps){
+            if(!photo&&reserve_video())return -1;
+            int n=buffered?snprintf(buf,sizeof buf,"READY %lld %zu\n",stamp,q.capacity):
+                           snprintf(buf,sizeof buf,"READY %lld\n",stamp);
+            if(tx(fd,buf,n))return -1;
+            ready=1;
+        }
         if(finish)break;
         if(!use)continue;
         if(photo>=2){seq=1;break;}
-        if(photo?output(fd,local,stamp,cs.rtt,seq,photo):submit(local,stamp,cs.rtt,seq))return -1;
+        if(photo?output(fd,local,stamp,cs.rtt,seq,photo,0):submit(local,stamp,cs.rtt,seq,held_ms))return -1;
         seq++;
         if(photo)break;
     }
@@ -347,6 +323,10 @@ extern int stream_pipeline(int,char **);
 static int record(int fd,int photo,unsigned rate){
     char buf[160];if(prepare(photo,rate))return -1;
     q.done=q.failed=0;q.fd=fd;
+    if(!photo){
+        struct timeval timeout={30,0};
+        setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout);
+    }
     if(!photo&&pthread_create(&q.thread,NULL,sender,NULL))return -1;
     enc.fd=fd;
     if(!photo&&pthread_create(&enc.thread,NULL,drain,NULL))return -1;
@@ -356,14 +336,23 @@ static int record(int fd,int photo,unsigned rate){
         pthread_join(enc.thread,NULL);
         pthread_mutex_lock(&q.lock);q.done=1;pthread_cond_signal(&q.wake);pthread_mutex_unlock(&q.lock);
         pthread_join(q.thread,NULL);
-        if(q.failed||enc.failed)return -1;
+        free_video();
+        fprintf(stderr,"video DDR peak=%zu capacity=%zu\n",q.peak,q.capacity);
+        if(q.failed||enc.failed||seq<=0){
+            if(buffered&&!q.failed){
+                int n=snprintf(buf,sizeof buf,"ERROR %s %zu\n",failure,q.peak);
+                tx(fd,buf,n);
+            }
+            return -1;
+        }
     }
     if(photo==3){
         ot_vi_frame_dump_attr off={0};
         CHECK(ss_mpi_vi_set_pipe_frame_dump_attr(0,&off));
     }
     if(seq<=0)return -1;
-    snprintf(buf,sizeof buf,"DONE %d\n",seq);
+    if(buffered)snprintf(buf,sizeof buf,"DONE %d %zu\n",seq,q.peak);
+    else snprintf(buf,sizeof buf,"DONE %d\n",seq);
     return tx(fd,buf,strlen(buf));
 }
 #include "preview.inc"

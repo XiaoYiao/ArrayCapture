@@ -38,8 +38,9 @@ class Settings(BaseModel):
     port: int = Field(default=9860, ge=1024, le=65535)
     upload_port: int = Field(default=9761, ge=1024, le=65535)
     profile: Literal["4k20", "4k25", "1440p60", "1080p60"] = "4k20"
-    rate: int = Field(default=40, ge=4, le=65)
+    rate: int = Field(default=40, ge=4, le=80)
     beacon: bool = True
+    transfer: Literal["stream", "store"] = "stream"
     keep: bool = False
     aliases: dict[str, str] = Field(default_factory=dict, max_length=256)
 
@@ -266,6 +267,11 @@ class Service:
                         profile=m.get("profile"),
                         counts=m.get("counts", {}),
                         flagged=m.get("timing", {}).get("flagged_rows"),
+                        transfer=m.get("transfer"),
+                        capacity_stop=m.get("capacity_stop"),
+                        buffer_bytes=m.get("buffer_bytes", {}),
+                        buffer_peak_bytes=m.get("buffer_peak_bytes", {}),
+                        holdover=m.get("timing", {}).get("holdover_frames", {}),
                         expected=m.get("timing", {}).get("expected_frames"),
                         timecode=m.get("start_timecode_utc"),
                         delays=m.get("timing", {}).get("first_pts_after_request_us"),
@@ -305,6 +311,10 @@ class Service:
                             profiles=p.profiles,
                             protected=p.thermal,
                             native=p.native,
+                            max_rate=getattr(p, "max_rate", 65),
+                            capacity=getattr(p, "capacity", 0),
+                            used=getattr(p, "used", 0),
+                            store=getattr(p, "store", False),
                             raw=getattr(p, "raw", False),
                             exposure=self.readback(c, p),
                             exposure_error=self.exposure_errors.get(c, ""),
@@ -332,6 +342,9 @@ class Service:
                 message=error or self.message,
                 groups=self.groups(),
                 isp=self.isp_results,
+                active_transfer=self.master.meta.get("transfer")
+                if self.master and phase not in ("idle", "off")
+                else None,
                 armed_mode=self.master.meta["mode"]
                 if self.master and phase not in ("idle", "off")
                 else None,
@@ -616,6 +629,7 @@ class Service:
                         self.cfg.rate * 1000,
                         self.cfg.keep,
                         self.cfg.profile,
+                        self.cfg.transfer,
                     )
                     m.meta["aliases"] = self.cfg.aliases
                     self.sample_exposure()
